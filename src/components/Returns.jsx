@@ -58,7 +58,8 @@ export default function Returns({ transactions, medicines, customers, returns, o
   const selectInvoice = (tx) => {
     setSelectedTransaction(tx);
     const initial = {};
-    tx.items.forEach(item => {
+    const items = Array.isArray(tx.items) ? tx.items : [];
+    items.forEach(item => {
       initial[item.id] = 0;
     });
     setReturnItems(initial);
@@ -93,7 +94,8 @@ export default function Returns({ transactions, medicines, customers, returns, o
 
   const getTotalRefund = () => {
     if (!selectedTransaction) return 0;
-    return selectedTransaction.items.reduce((sum, item) => {
+    const items = Array.isArray(selectedTransaction.items) ? selectedTransaction.items : [];
+    return items.reduce((sum, item) => {
       const returnQty = returnItems[item.id] || 0;
       return sum + (returnQty * (item.price || 0));
     }, 0);
@@ -121,7 +123,8 @@ export default function Returns({ transactions, medicines, customers, returns, o
   };
 
   const handleReturnQtyChange = (itemId, rawValue) => {
-    const item = selectedTransaction?.items.find(i => i.id === itemId);
+    const items = Array.isArray(selectedTransaction?.items) ? selectedTransaction.items : [];
+    const item = items.find(i => i.id === itemId);
     if (!item) return;
 
     const availableQty = getAvailableReturnQty(item);
@@ -164,7 +167,8 @@ export default function Returns({ transactions, medicines, customers, returns, o
     const totalCashRefund = Number((returnAmount - totalDueAdjustment).toFixed(2));
 
     const returnRecords = [];
-    for (const item of selectedTransaction.items) {
+    const items = Array.isArray(selectedTransaction.items) ? selectedTransaction.items : [];
+    for (const item of items) {
       const returnQty = returnItems[item.id] || 0;
       if (returnQty <= 0) continue;
 
@@ -201,6 +205,15 @@ export default function Returns({ transactions, medicines, customers, returns, o
         status: 'completed'
       });
     }
+
+    console.log('[RETURNS_DEBUG] About to call onProcessReturn with:', {
+      returnRecordsCount: returnRecords?.length,
+      returnRecords,
+      originalTransactionId: selectedTransaction?.id,
+      selectedTransactionItemsCount: selectedTransaction?.items?.length,
+      selectedTransactionItems: selectedTransaction?.items,
+      selectedCustomerId: selectedCustomer?.id,
+    });
 
     if (returnRecords.length === 0) return;
 

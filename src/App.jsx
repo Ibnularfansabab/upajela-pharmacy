@@ -743,6 +743,16 @@ function App() {
   };
 
   const handleProcessReturn = async ({ returns: returnRecords, originalTransaction, returnItems }) => {
+    console.log('[APP_DEBUG] handleProcessReturn called with:', {
+      returnRecordsType: typeof returnRecords,
+      returnRecordsIsArray: Array.isArray(returnRecords),
+      returnRecords,
+      originalTransactionId: originalTransaction?.id,
+      originalTransactionPaymentType: originalTransaction?.paymentType,
+      returnItemsCount: returnItems?.length,
+      returnItems,
+    });
+
     try {
       const updatedReturns = [...returnRecords, ...returns];
       const totalRefund = returnRecords.reduce((sum, r) => sum + r.refundAmount, 0);
