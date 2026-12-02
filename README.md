@@ -38,8 +38,8 @@ Ensure you have [Node.js](https://nodejs.org/) installed (recommended LTS versio
 
 1. Clone this repository (or copy the files):
    ```bash
-   git clone https://github.com/SaifHassanEmon/Pharmacy-management-System.git
-   cd "Shabab er Dokan"
+   git clone https://github.com/Ibnularfansabab/upajela-pharmacy.git
+   cd upajela-pharmacy
    ```
 
 2. Install dependencies:
