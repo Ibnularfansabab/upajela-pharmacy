@@ -95,7 +95,6 @@ export const translations = {
       itemsLabel: 'items',
       emptyCartTitle: 'Cart is Empty',
       emptyCartDesc: 'Select medicines from the search list to add them to this invoice.',
-      noSellableBatches: 'No sellable batches available for the selected items.',
       subtotal: 'Subtotal',
       discount: 'Discount (৳)',
       total: 'Grand Total',

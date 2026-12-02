@@ -1,9 +1,14 @@
 import { insertInventoryHistory } from '../lib/repositories/inventoryHistoryRepo.js';
 import { insertCompanyHistory } from '../lib/repositories/companyHistoryRepo.js';
+import { readLocal } from '../lib/localStore.js';
 
 const now = () => new Date().toISOString();
 
 const uid = (prefix) => `${prefix}-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`;
+
+export const loadInventoryHistory = () => readLocal('shabab_inventory_history', []);
+
+export const loadCompanyHistory = () => readLocal('shabab_company_history', []);
 
 const formatBatchLabel = (batchNumber) => {
   const numeric = Number(batchNumber);

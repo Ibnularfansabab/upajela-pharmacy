@@ -44,7 +44,7 @@ class ErrorBoundary extends Component {
             </div>
 
             <div className="error-boundary-body">
-              {process.env.NODE_ENV === 'development' && this.state.error && (
+              {import.meta.env.DEV && this.state.error && (
                 <div className="error-details">
                   <h3>🐛 Error Details (Development Only):</h3>
                   <pre className="error-stack">

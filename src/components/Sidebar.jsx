@@ -10,7 +10,8 @@ export default function Sidebar({ activeTab, setActiveTab, currentRole, t }) {
     { id: 'customers', name: t.sidebar.customers, icon: '👤', adminOnly: false },
     { id: 'inventory', name: t.sidebar.inventory, icon: '📦', adminOnly: false },
     { id: 'companies', name: t.sidebar.companies, icon: '🏭', adminOnly: false },
-    { id: 'reports', name: t.sidebar.reports, icon: '📈', adminOnly: true }
+    { id: 'reports', name: t.sidebar.reports, icon: '📈', adminOnly: true },
+    { id: 'users', name: t.sidebar.users || 'Staff & Users', icon: '🔐', adminOnly: true }
   ];
 
   return (

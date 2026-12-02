@@ -1,0 +1,106 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function userPath() {
+      return /databases/$(database)/documents/users/$(request.auth.uid);
+    }
+
+    function isActiveUser() {
+      return isSignedIn()
+        && exists(userPath())
+        && get(userPath()).data.active != false;
+    }
+
+    function isAdmin() {
+      return isActiveUser() && get(userPath()).data.role == 'Admin';
+    }
+
+    // One-time bootstrap marker to lock down initial Admin creation
+    match /settings/bootstrap {
+      allow read: if isSignedIn();
+      allow create: if isSignedIn()
+        && !exists(/databases/$(database)/documents/settings/bootstrap);
+      allow update, delete: if false;
+    }
+
+    // Shared settings such as shop_balance
+    match /settings/{docId} {
+      allow read, create, update: if isActiveUser() && docId != 'bootstrap';
+      allow delete: if isAdmin() && docId != 'bootstrap';
+    }
+
+    // User roles & profiles
+    match /users/{uid} {
+      allow read: if isSignedIn() && (request.auth.uid == uid || isAdmin());
+      allow create: if isSignedIn() && (
+        (
+          request.auth.uid == uid
+          && request.resource.data.role == 'Admin'
+          && !exists(/databases/$(database)/documents/settings/bootstrap)
+        )
+        || isAdmin()
+      );
+      allow update, delete: if isAdmin();
+    }
+
+    // Inventory medicines
+    match /medicines/{medId} {
+      allow read: if isActiveUser();
+      allow create, delete: if isAdmin();
+      allow update: if isActiveUser();
+    }
+
+    // POS transactions, customers, returns, companies, and history logs
+    match /transactions/{txId} {
+      allow read, create, update: if isActiveUser();
+      allow delete: if isAdmin();
+    }
+
+    match /customers/{customerId} {
+      allow read, create, update: if isActiveUser();
+      allow delete: if isAdmin();
+    }
+
+    match /returns/{returnId} {
+      allow read, create, update: if isActiveUser();
+      allow delete: if isAdmin();
+    }
+
+    match /companies/{companyId} {
+      allow read, create, update: if isActiveUser();
+      allow delete: if isAdmin();
+    }
+
+    match /company_transactions/{txId} {
+      allow read, create, update: if isActiveUser();
+      allow delete: if isAdmin();
+    }
+
+    match /inventory_history/{entryId} {
+      allow read, create: if isActiveUser();
+      allow update, delete: if isAdmin();
+    }
+
+    match /company_history/{entryId} {
+      allow read, create: if isActiveUser();
+      allow update, delete: if isAdmin();
+    }
+
+    match /medicine_history/{entryId} {
+      allow read, create: if isActiveUser();
+      allow update, delete: if isAdmin();
+    }
+
+    // Financial reports are readable only by Admins
+    match /financial_reports/{reportId} {
+      allow read: if isAdmin();
+      allow create, update: if isActiveUser();
+      allow delete: if isAdmin();
+    }
+  }
+}

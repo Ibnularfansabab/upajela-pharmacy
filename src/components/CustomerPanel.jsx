@@ -3,7 +3,7 @@ import './CustomerPanel.css';
 import { rebuildCustomerHistoryTimeline, getOldestOutstandingDueDate } from '../utils/customerHistory';
 import ConfirmDialog from './ConfirmDialog';
 
-export default function CustomerPanel({ customers, shopBalance, onAddCustomer, onUpdateCustomer, onDeleteCustomer, onReceivePayment, currentRole, t }) {
+export default function CustomerPanel({ customers, shopBalance, onAddCustomer, onUpdateCustomer, onDeleteCustomer, onReceivePayment, t }) {
   // Search & Filter state
   const [searchTerm, setSearchTerm] = useState('');
   const [activeTab, setActiveTab] = useState('All'); // 'All' | '15' | '30'
@@ -16,6 +16,7 @@ export default function CustomerPanel({ customers, shopBalance, onAddCustomer, o
   const [formPhone, setFormPhone] = useState('');
   const [formAddress, setFormAddress] = useState('');
   const [formInitialDue, setFormInitialDue] = useState('0');
+  const [formError, setFormError] = useState('');
 
   // Receive Payment Modal State
   const [paymentCustomerId, setPaymentCustomerId] = useState(null);
@@ -86,19 +87,6 @@ export default function CustomerPanel({ customers, shopBalance, onAddCustomer, o
     return 'none';
   };
 
-  const getLatestPurchaseDate = (customer) => {
-    const saleEntries = (customer.dueEntries || []).filter(entry => entry.createdAt && entry.totalAmount != null);
-    const historyEntries = (customer.paymentHistory || []).filter(entry => entry.type === 'sale' && entry.purchaseDate);
-    const candidates = [...saleEntries, ...historyEntries].map(entry => new Date(entry.purchaseDate || entry.createdAt));
-    if (candidates.length === 0) return '—';
-
-    const latestDate = candidates
-      .filter(date => !Number.isNaN(date.getTime()))
-      .sort((a, b) => b.getTime() - a.getTime())[0];
-
-    return latestDate ? latestDate.toLocaleDateString() : '—';
-  };
-
   const getHistoryEntries = (customer) => {
     return rebuildCustomerHistoryTimeline(customer.paymentHistory || [])
       .sort((a, b) => new Date(getTransactionTimestamp(b)).getTime() - new Date(getTransactionTimestamp(a)).getTime());
@@ -138,6 +126,7 @@ export default function CustomerPanel({ customers, shopBalance, onAddCustomer, o
     setFormPhone('');
     setFormAddress('');
     setFormInitialDue('0');
+    setFormError('');
     setIsModalOpen(true);
   };
 
@@ -148,24 +137,31 @@ export default function CustomerPanel({ customers, shopBalance, onAddCustomer, o
     setFormPhone(customer.phone);
     setFormAddress(customer.address);
     setFormInitialDue(String(customer.dueAmount ?? customer.totalDue ?? 0));
+    setFormError('');
     setIsModalOpen(true);
   };
 
   const closeModal = () => {
     setIsModalOpen(false);
     setEditingId(null);
+    setFormError('');
   };
 
   const handleFormSubmit = (e) => {
     e.preventDefault();
+    setFormError('');
 
     if (!formName.trim() || !formPhone.trim() || !formAddress.trim()) {
+      setFormError('Please fill in all required fields.');
       return;
     }
 
     if (modalMode === 'add') {
       const duplicate = customers.some(c => c.phone === formPhone.trim());
-      if (duplicate) return;
+      if (duplicate) {
+        setFormError('A customer with this phone number already exists.');
+        return;
+      }
 
       const initialDue = Math.max(0, Number(formInitialDue || 0));
       const newCustomer = {
@@ -182,7 +178,10 @@ export default function CustomerPanel({ customers, shopBalance, onAddCustomer, o
       onAddCustomer(newCustomer);
     } else {
       const duplicate = customers.some(c => c.phone === formPhone.trim() && c.id !== editingId);
-      if (duplicate) return;
+      if (duplicate) {
+        setFormError('Another customer already uses this phone number.');
+        return;
+      }
 
       const existingCustomer = customers.find(c => c.id === editingId);
       const newDue = Math.max(0, Number(formInitialDue || 0));
@@ -494,6 +493,8 @@ export default function CustomerPanel({ customers, shopBalance, onAddCustomer, o
                   readOnly={modalMode === 'edit'}
                 />
               </div>
+
+              {formError && <div className="payment-error" style={{ marginBottom: '12px' }}>{formError}</div>}
 
               <div className="modal-footer">
                 <button type="button" className="btn btn-secondary" onClick={closeModal}>

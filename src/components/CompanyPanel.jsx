@@ -235,11 +235,17 @@ export default function CompanyPanel({ companies, onAddCompany, onUpdateCompany,
     const products = purchaseForm.products
       .filter((p) => p.name.trim() && Number(p.quantity) > 0)
       .map((p) => ({ name: p.name.trim(), quantity: Number(p.quantity) }));
-    if (products.length === 0) return;
+    if (products.length === 0) {
+      setFeedback(t.company.feedbackInvalid);
+      return;
+    }
 
     const total = Number(purchaseForm.totalPurchaseAmount || 0);
     const paid = Number(purchaseForm.amountPaid || 0);
-    if (paid > total) return;
+    if (paid > total) {
+      setFeedback(t.company.feedbackAmount);
+      return;
+    }
 
     onAddCompanyPurchase(companyId, {
       products,
@@ -329,11 +335,17 @@ export default function CompanyPanel({ companies, onAddCompany, onUpdateCompany,
     const products = txEditForm.products
       .filter((p) => p.name.trim() && Number(p.quantity) > 0)
       .map((p) => ({ name: p.name.trim(), quantity: Number(p.quantity) }));
-    if (products.length === 0) return;
+    if (products.length === 0) {
+      setFeedback(t.company.feedbackInvalid);
+      return;
+    }
 
     const total = Number(txEditForm.totalPurchaseAmount || 0);
     const paid = Number(txEditForm.amountPaid || 0);
-    if (paid > total) return;
+    if (paid > total) {
+      setFeedback(t.company.feedbackAmount);
+      return;
+    }
 
     onEditCompanyTransaction(editingTx.companyId, editingTx.txId, {
       products,
@@ -366,24 +378,6 @@ export default function CompanyPanel({ companies, onAddCompany, onUpdateCompany,
 
   const getTransactionSnapshot = (company) => {
     return rebuildCompanyTransactionTimeline(company.transactionHistory || []);
-  };
-
-  const getLatestPurchaseDate = (company) => {
-    const dates = (company.transactionHistory || [])
-      .filter((tx) => tx.type === 'purchase' && tx.date)
-      .map((tx) => new Date(tx.date).getTime())
-      .filter((d) => !Number.isNaN(d));
-    if (dates.length === 0) return '—';
-    return formatDate(new Date(Math.max(...dates)));
-  };
-
-  const getLatestPaymentDate = (company) => {
-    const dates = (company.transactionHistory || [])
-      .filter((tx) => tx.type === 'payment' && (tx.date || tx.paymentDate))
-      .map((tx) => new Date(tx.date || tx.paymentDate).getTime())
-      .filter((d) => !Number.isNaN(d));
-    if (dates.length === 0) return '—';
-    return formatDate(new Date(Math.max(...dates)));
   };
 
   const totalPayable = useMemo(() => {
@@ -467,6 +461,9 @@ export default function CompanyPanel({ companies, onAddCompany, onUpdateCompany,
       </div>
 
       {/* Companies Table */}
+      {feedback && !isModalOpen && (
+        <p className="company-feedback" style={{ marginBottom: '12px' }}>{feedback}</p>
+      )}
       <div className="table-wrapper">
         <div className="table-container">
           <table className="custom-table">

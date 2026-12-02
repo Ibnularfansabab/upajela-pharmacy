@@ -1,21 +1,28 @@
-import { supabase } from '../supabaseClient.js';
-import { FINANCIAL_REPORT_DB_COLUMNS, mapPayload, fromDbMany, FINANCIAL_REPORT_DB_COLUMNS_REVERSE } from '../dbColumnMaps.js';
+import { doc, getDoc } from 'firebase/firestore';
+import { db, isFirebaseConfigured } from '../firebase.js';
+import { getCollectionDocs, saveCollectionDoc } from '../firestoreStore.js';
+import { readLocal } from '../localStore.js';
+
+const COLLECTION = 'financial_reports';
+const LOCAL_KEY = 'shabab_financial_reports';
+
+const sortNewestFirst = (a, b) => String(b.reportDate || '').localeCompare(String(a.reportDate || ''));
 
 export async function upsertFinancialReport(report) {
-  const payload = mapPayload(report, FINANCIAL_REPORT_DB_COLUMNS);
-  const { data, error } = await supabase.from('financial_reports').upsert(payload).select();
-  if (error) throw error;
-  return fromDbMany(data || [], FINANCIAL_REPORT_DB_COLUMNS_REVERSE);
+  const docId = report?.reportDate || report?.id;
+  const saved = await saveCollectionDoc(COLLECTION, LOCAL_KEY, { ...report, id: docId });
+  return [saved];
 }
 
 export async function getFinancialReportByDate(reportDate) {
-  const { data, error } = await supabase.from('financial_reports').select('*').eq('reportDate', reportDate).single();
-  if (error && error.code !== 'PGRST116') throw error;
-  return data ? fromDbPayload(data, FINANCIAL_REPORT_DB_COLUMNS_REVERSE) : null;
+  if (!isFirebaseConfigured) {
+    const reports = readLocal(LOCAL_KEY, []);
+    return reports.find((r) => r?.reportDate === reportDate || r?.id === reportDate) || null;
+  }
+  const snap = await getDoc(doc(db, COLLECTION, reportDate));
+  return snap.exists() ? { id: snap.id, ...snap.data() } : null;
 }
 
 export async function getAllFinancialReports() {
-  const { data, error } = await supabase.from('financial_reports').select('*').order('reportDate', { ascending: false });
-  if (error) throw error;
-  return fromDbMany(data || [], FINANCIAL_REPORT_DB_COLUMNS_REVERSE);
+  return getCollectionDocs(COLLECTION, LOCAL_KEY, sortNewestFirst);
 }

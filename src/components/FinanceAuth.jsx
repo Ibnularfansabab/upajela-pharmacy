@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState } from 'react';
 import './FinanceAuth.css';
 
 const PIN_KEY = 'shabab_finance_pin';
@@ -6,7 +6,7 @@ const PIN_KEY = 'shabab_finance_pin';
 const getStoredPin = () => localStorage.getItem(PIN_KEY) || '1234';
 const setStoredPin = (pin) => localStorage.setItem(PIN_KEY, pin);
 
-export default function FinanceAuth({ onVerified, onLocked, t }) {
+export default function FinanceAuth({ onVerified, onLocked }) {
   const [pin, setPin] = useState('');
   const [error, setError] = useState('');
   const [isSetup, setIsSetup] = useState(() => !localStorage.getItem(PIN_KEY));

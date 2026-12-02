@@ -479,11 +479,18 @@ export default function Inventory({ medicines, onAddMedicine, onUpdateMedicine, 
     setIsDeleteDialogOpen(false);
   };
 
-  const openHistoryModal = (med) => {
+  const openHistoryModal = async (med) => {
     setSelectedMedicine(normalizeMedicineRecord(med));
-    setHistoryRecords(getMedicineHistory(med.id));
+    setHistoryRecords([]);
     setHistoryView('batches');
     setIsHistoryOpen(true);
+    try {
+      const records = await getMedicineHistory(med.id);
+      setHistoryRecords(Array.isArray(records) ? records : []);
+    } catch (error) {
+      console.error('Failed to load medicine history:', error);
+      setHistoryRecords([]);
+    }
   };
 
   return (

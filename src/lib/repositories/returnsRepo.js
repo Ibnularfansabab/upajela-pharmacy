@@ -1,27 +1,28 @@
-import { supabase } from '../supabaseClient.js';
-import { RETURN_DB_COLUMNS, mapPayload, mapMany, fromDbPayload, fromDbMany, RETURN_DB_COLUMNS_REVERSE } from '../dbColumnMaps.js';
+import {
+  getCollectionDocs,
+  saveCollectionDoc,
+  saveManyCollectionDocs,
+  subscribeCollection,
+} from '../firestoreStore.js';
+
+const COLLECTION = 'returns';
+const LOCAL_KEY = 'shabab_returns';
+
+const sortNewestFirst = (a, b) => new Date(b.returnDate || 0) - new Date(a.returnDate || 0);
 
 export async function getAllReturns() {
-  const { data, error } = await supabase.from('returns').select('*').order('returndate', { ascending: false });
-  if (error) throw error;
-  return fromDbMany(data || [], RETURN_DB_COLUMNS_REVERSE);
+  return getCollectionDocs(COLLECTION, LOCAL_KEY, sortNewestFirst);
+}
+
+export function subscribeReturns(onData, onError) {
+  return subscribeCollection(COLLECTION, LOCAL_KEY, onData, sortNewestFirst, onError);
 }
 
 export async function insertReturn(record) {
-  const payload = mapPayload(record, RETURN_DB_COLUMNS);
-  const { data, error } = await supabase.from('returns').insert(payload).select();
-  if (error) throw error;
-  return fromDbMany(data || [], RETURN_DB_COLUMNS_REVERSE);
+  const saved = await saveCollectionDoc(COLLECTION, LOCAL_KEY, record);
+  return [saved];
 }
 
 export async function upsertMany(returns) {
-  const mapped = mapMany(returns, RETURN_DB_COLUMNS);
-  const { error } = await supabase.from('returns').upsert(mapped);
-  if (error) throw error;
-}
-
-export async function getReturnsByTransaction(originalInvoiceId) {
-  const { data, error } = await supabase.from('returns').select('*').eq('originalinvoiceid', originalInvoiceId);
-  if (error) throw error;
-  return fromDbMany(data || [], RETURN_DB_COLUMNS_REVERSE);
+  return saveManyCollectionDocs(COLLECTION, LOCAL_KEY, returns);
 }

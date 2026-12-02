@@ -39,8 +39,8 @@ export default function Dashboard({ medicines, transactions, currentRole, setAct
   safeTransactions.forEach(tx => {
     const items = Array.isArray(tx.items) ? tx.items : [];
     items.forEach(item => {
-      const med = safeMedicines.find(m => m.id === item.id);
-      const cat = med ? med.category : 'Other';
+      const med = safeMedicines.find(m => m.id === (item.medicineId || item.id));
+      const cat = med?.category || item.category || 'Other';
       categorySales[cat] = (categorySales[cat] || 0) + (item.price * item.quantity);
     });
   });

@@ -1,33 +1,27 @@
-import { supabase } from '../supabaseClient.js';
-import { SHOP_BALANCE_DB_COLUMNS, mapPayload, fromDbPayload, SHOP_BALANCE_DB_COLUMNS_REVERSE } from '../dbColumnMaps.js';
+import { getSingleDoc, saveSingleDoc, subscribeSingleDoc } from '../firestoreStore.js';
 
-const SHOP_BALANCE_KEY = 'shop_balance';
+const COLLECTION = 'settings';
+const DOC_ID = 'shop_balance';
+const LOCAL_KEY = 'shabab_shop_balance';
 
 export async function getShopBalance() {
-  try {
-    const { data, error } = await supabase.from('shop_balance').select('*').eq('id', SHOP_BALANCE_KEY).single();
-    if (error) {
-      if (error.code === 'PGRST116' || error.code === '42P01' || error.status === 404) {
-        return 0;
-      }
-      throw error;
-    }
-    const row = data ? fromDbPayload(data, SHOP_BALANCE_DB_COLUMNS_REVERSE) : null;
-    return row ? Number(row.value || 0) : 0;
-  } catch (error) {
-    console.warn('Failed to load shop balance, returning 0', error);
-    return 0;
-  }
+  const data = await getSingleDoc(COLLECTION, DOC_ID, LOCAL_KEY, { value: 0 });
+  return Number(typeof data === 'number' ? data : data?.value || 0);
+}
+
+export function subscribeShopBalance(onData, onError) {
+  return subscribeSingleDoc(
+    COLLECTION,
+    DOC_ID,
+    LOCAL_KEY,
+    { value: 0 },
+    (data) => onData(Number(typeof data === 'number' ? data : data?.value || 0)),
+    onError
+  );
 }
 
 export async function setShopBalance(value) {
-  const payload = mapPayload({ id: SHOP_BALANCE_KEY, value: Number(value || 0) }, SHOP_BALANCE_DB_COLUMNS);
-  const { error } = await supabase.from('shop_balance').upsert(payload);
-  if (error) throw error;
-}
-
-export async function adjustShopBalance(delta) {
-  const current = await getShopBalance();
-  const next = Number((current + delta).toFixed(2));
-  return setShopBalance(next);
+  const numeric = Number(value || 0);
+  const safe = Number.isFinite(numeric) ? Number(numeric.toFixed(2)) : 0;
+  await saveSingleDoc(COLLECTION, DOC_ID, LOCAL_KEY, { id: DOC_ID, value: safe });
 }

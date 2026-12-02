@@ -1,15 +1,15 @@
-import { supabase } from '../supabaseClient.js';
-import { COMPANY_HISTORY_DB_COLUMNS, mapPayload, fromDbMany, COMPANY_HISTORY_DB_COLUMNS_REVERSE } from '../dbColumnMaps.js';
+import { getCollectionDocs, saveCollectionDoc } from '../firestoreStore.js';
+
+const COLLECTION = 'company_history';
+const LOCAL_KEY = 'shabab_company_history';
+
+const sortNewestFirst = (a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0);
 
 export async function insertCompanyHistory(entry) {
-  const payload = mapPayload(entry, COMPANY_HISTORY_DB_COLUMNS);
-  const { data, error } = await supabase.from('company_history').insert(payload).select();
-  if (error) throw error;
-  return fromDbMany(data || [], COMPANY_HISTORY_DB_COLUMNS_REVERSE);
+  const saved = await saveCollectionDoc(COLLECTION, LOCAL_KEY, entry);
+  return [saved];
 }
 
 export async function getAllCompanyHistory() {
-  const { data, error } = await supabase.from('company_history').select('*').order('createdAt', { ascending: false });
-  if (error) throw error;
-  return fromDbMany(data || [], COMPANY_HISTORY_DB_COLUMNS_REVERSE);
+  return getCollectionDocs(COLLECTION, LOCAL_KEY, sortNewestFirst);
 }

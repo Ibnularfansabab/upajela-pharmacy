@@ -1,8 +1,8 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import './History.css';
 import { loadInventoryHistory, loadCompanyHistory, syncHistoryWithPanelData } from '../utils/historyUtils';
 
-export default function History({ medicines = [], companies = [], currentRole, language, t }) {
+export default function History({ medicines = [], companies = [], currentRole, t }) {
   const [tab, setTab] = useState('inventory');
   const [search, setSearch] = useState('');
   const [dateFilter, setDateFilter] = useState('all');
@@ -31,8 +31,7 @@ export default function History({ medicines = [], companies = [], currentRole, l
     return () => clearInterval(interval);
   }, []);
 
-  const todayStr = useMemo(() => new Date().toISOString().slice(0, 10), []);
-  const getDateRange = (filter) => {
+  const getDateRange = useCallback((filter) => {
     const today = new Date();
     today.setHours(0, 0, 0, 0);
     let from = null;
@@ -70,7 +69,7 @@ export default function History({ medicines = [], companies = [], currentRole, l
       from: from ? from.toISOString() : null,
       to: to ? to.toISOString() : null,
     };
-  };
+  }, [customFrom, customTo]);
 
   const matchesDateRange = (createdAt, range) => {
     if (!range.from && !range.to) return true;
@@ -106,7 +105,7 @@ export default function History({ medicines = [], companies = [], currentRole, l
         const db = new Date(b.createdAt).getTime();
         return sortNewest ? db - da : da - db;
       });
-  }, [inventoryRecords, search, dateFilter, customFrom, customTo, sortNewest]);
+  }, [inventoryRecords, search, dateFilter, getDateRange, sortNewest]);
 
   const filteredCompany = useMemo(() => {
     const range = getDateRange(dateFilter);
@@ -117,7 +116,7 @@ export default function History({ medicines = [], companies = [], currentRole, l
         const db = new Date(b.createdAt).getTime();
         return sortNewest ? db - da : da - db;
       });
-  }, [companyRecords, search, dateFilter, customFrom, customTo, sortNewest]);
+  }, [companyRecords, search, dateFilter, getDateRange, sortNewest]);
 
   const formatDateTime = (iso) => {
     if (!iso) return '-';

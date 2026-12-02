@@ -225,7 +225,6 @@ export default function Returns({ transactions, medicines, customers, returns, o
   };
   const getCustomerInvoices = () => {
     if (!selectedCustomer) return [];
-    const customerId = selectedCustomer.id;
 
     const historyEntries = (selectedCustomer.paymentHistory || [])
       .filter(entry => entry.type === 'sale' && entry.invoiceNumber)
@@ -482,7 +481,6 @@ export default function Returns({ transactions, medicines, customers, returns, o
               </thead>
               <tbody>
                 {selectedTransaction.items.map(item => {
-                  const med = getMedicine(item.medicineId);
                   const isExpired = getBatchExpiryStatus(item.medicineId, item.batchNumber);
                   const returnQty = returnItems[item.id] || 0;
                   const availableQty = getAvailableReturnQty(item);
@@ -516,7 +514,7 @@ export default function Returns({ transactions, medicines, customers, returns, o
                       <td style={{ textAlign: 'right', padding: '10px 8px' }}>৳{refund.toFixed(2)}</td>
                     </tr>
                   );
-                })})
+                })}
               </tbody>
             </table>
 

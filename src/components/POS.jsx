@@ -4,7 +4,12 @@ import './POS.css';
 import ConfirmDialog from './ConfirmDialog';
 import { getCurrentSellingBatch, planMedicineSale } from '../utils/inventoryBatchUtils';
 
-export default function POS({ medicines, updateMedicinesStock, onCheckoutSuccess, onCreditSale, onAddCustomer, customers, currentRole, t }) {
+const toLocalDateTimeInput = (date = new Date()) => {
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+};
+
+export default function POS({ medicines, onCompleteSale, onAddCustomer, customers, currentRole, t }) {
   const [searchQuery, setSearchQuery] = useState('');
   const [searchResults, setSearchResults] = useState([]);
   const [cart, setCart] = useState([]);
@@ -14,7 +19,7 @@ export default function POS({ medicines, updateMedicinesStock, onCheckoutSuccess
   const [currentTransaction, setCurrentTransaction] = useState(null);
   const [selectedCustomerId, setSelectedCustomerId] = useState('');
   const [purchaseDateMode, setPurchaseDateMode] = useState('auto');
-  const [manualPurchaseDate, setManualPurchaseDate] = useState(() => new Date().toISOString().slice(0, 16));
+  const [manualPurchaseDate, setManualPurchaseDate] = useState(() => toLocalDateTimeInput());
   const [customerForm, setCustomerForm] = useState({
     name: '',
     phone: '',
@@ -69,7 +74,10 @@ export default function POS({ medicines, updateMedicinesStock, onCheckoutSuccess
         return prev.map(item => item.id === med.id ? setCartItemQty(item, newQty) : item);
       }
       if (med.tabletsPerStrip > 1) {
-        return [...prev, { ...med, strips: 1, looseTablets: 0, totalTablets: med.tabletsPerStrip }];
+        const initialQty = Math.min(med.tabletsPerStrip, med.stock);
+        const strips = Math.floor(initialQty / med.tabletsPerStrip);
+        const looseTablets = initialQty % med.tabletsPerStrip;
+        return [...prev, { ...med, strips, looseTablets, totalTablets: initialQty }];
       }
       return [...prev, { ...med, quantity: 1 }];
     });
@@ -179,7 +187,7 @@ export default function POS({ medicines, updateMedicinesStock, onCheckoutSuccess
   const canCompleteSale = cart.length > 0 && (!remainingDue || customerReady);
 
   // Checkout submission
-  const handleCheckout = (e) => {
+  const handleCheckout = async (e) => {
     e.preventDefault();
     setCheckoutError('');
     if (isProcessing) return;
@@ -207,6 +215,7 @@ export default function POS({ medicines, updateMedicinesStock, onCheckoutSuccess
     try {
       let customerInfo = null;
       let customerId = selectedCustomerId;
+      let newlyCreatedCustomer = null;
 
       if (customerMode === 'new' && customerForm.name.trim() && customerForm.phone.trim() && customerForm.address.trim()) {
         const newCustomer = {
@@ -222,7 +231,7 @@ export default function POS({ medicines, updateMedicinesStock, onCheckoutSuccess
         };
         customerInfo = newCustomer;
         customerId = newCustomer.id;
-        onAddCustomer?.(newCustomer);
+        newlyCreatedCustomer = newCustomer;
       } else if (customerMode === 'existing' && selectedCustomerId) {
         customerInfo = customers.find(customer => customer.id === selectedCustomerId) || null;
       }
@@ -251,44 +260,51 @@ export default function POS({ medicines, updateMedicinesStock, onCheckoutSuccess
 
       const calculatedSubtotal = salePlan.reduce((sum, line) => sum + Number(line.lineTotal || 0), 0);
       const calculatedTotal = Math.max(0, calculatedSubtotal - discount);
-      const enteredPayment = Number(cashReceived || 0);
-      const cashAmount = Math.min(Math.max(0, enteredPayment), calculatedTotal);
-      const changeGiven = Math.max(0, cashAmount - calculatedTotal);
-      const remainingDueForReceipt = Math.max(0, calculatedTotal - cashAmount);
-      const paymentType = remainingDueForReceipt === 0 ? 'cash' : cashAmount === 0 ? 'due' : 'partial';
+      const paymentAmount = Math.min(Math.max(0, enteredPayment), calculatedTotal);
+      const changeGiven = Math.max(0, paymentAmount - calculatedTotal);
+      const remainingDueForReceipt = Math.max(0, calculatedTotal - paymentAmount);
+      const paymentType = remainingDueForReceipt === 0 ? 'cash' : paymentAmount === 0 ? 'due' : 'partial';
       const selectedPurchaseDate = purchaseDateMode === 'manual' && manualPurchaseDate
         ? new Date(manualPurchaseDate).toISOString()
         : new Date().toISOString();
 
       const transaction = {
-        id: `TX-${Math.floor(1000 + Math.random() * 9000)}`,
+        id: `TX-${Date.now().toString().slice(-6)}-${Math.floor(100 + Math.random() * 900)}`,
         timestamp: selectedPurchaseDate,
         salesperson: currentRole === 'Admin' ? 'Upazila (Admin)' : 'Assistant',
         items: transactionItems,
         subtotal: calculatedSubtotal,
         discount,
         total: calculatedTotal,
-        cashReceived: cashAmount,
+        cashReceived: paymentAmount,
         changeGiven,
         customer: customerInfo,
         paymentType,
         salePlan: transactionItems,
       };
 
-      if (customerId && calculatedTotal > 0) {
-        onCreditSale(customerId, {
-          products: transactionItems,
-          totalAmount: calculatedTotal,
-          cashAmount,
-          dueAmount: remainingDueForReceipt,
-          paymentType,
-          purchaseDate: selectedPurchaseDate,
-          invoiceNumber: transaction.id
-        });
+      const saleSummary = customerId && calculatedTotal > 0
+        ? {
+            products: transactionItems,
+            totalAmount: calculatedTotal,
+            cashAmount: paymentAmount,
+            dueAmount: remainingDueForReceipt,
+            paymentType,
+            purchaseDate: selectedPurchaseDate,
+            invoiceNumber: transaction.id,
+          }
+        : null;
+
+      if (!saleSummary && newlyCreatedCustomer) {
+        await onAddCustomer?.(newlyCreatedCustomer);
       }
 
-      updateMedicinesStock(transactionItems);
-      onCheckoutSuccess(transaction);
+      await onCompleteSale({
+        transaction,
+        customerId: saleSummary ? customerId : null,
+        newCustomer: saleSummary ? newlyCreatedCustomer : null,
+        saleSummary,
+      });
 
       setCurrentTransaction(transaction);
       setShowReceipt(true);
@@ -453,6 +469,7 @@ export default function POS({ medicines, updateMedicinesStock, onCheckoutSuccess
               (() => {
                 const currentMedicine = medicines.find((medicine) => medicine.id === item.id) || item;
                 const currentSellingBatch = getCurrentSellingBatch(currentMedicine);
+                const liveStock = currentMedicine.stock ?? item.stock ?? 0;
 
                 return (
               <div key={item.id} className="cart-item-row">
@@ -464,7 +481,7 @@ export default function POS({ medicines, updateMedicinesStock, onCheckoutSuccess
                     </span>
                   )}
                   <span className="cart-item-unit">
-                    {salePlanByCartItem[item.id]?.length > 0 && salePlanByCartItem[item.id].length > 1
+                    {salePlanByCartItem[item.id]?.length > 1
                       ? t.pos.batchWiseBilling || 'Batch-wise pricing'
                       : `৳ ${item.price.toFixed(2)} ${item.tabletsPerStrip > 1 ? t.pos?.perTablet || 'per tablet' : t.pos?.each || 'each'}`}
                   </span>
@@ -474,7 +491,7 @@ export default function POS({ medicines, updateMedicinesStock, onCheckoutSuccess
                     </span>
                   )}
                   <span className="cart-item-unit" style={{ display: 'block', fontSize: '11px' }}>
-                    Current Selling Batch: {currentSellingBatch?.batchLabel || '-'} · Available Stock: {currentSellingBatch?.quantity ?? currentMedicine.stock ?? 0}
+                    Current Selling Batch: {currentSellingBatch?.batchLabel || '-'} · Available Stock: {currentSellingBatch?.quantity ?? liveStock}
                   </span>
                 </div>
                 <div className="cart-item-controls">
@@ -483,17 +500,17 @@ export default function POS({ medicines, updateMedicinesStock, onCheckoutSuccess
                       <div className="strip-qty-row">
                         <span className="strip-label">{t.pos?.stripsLabel || 'Strips'}:</span>
                       <div className="qty-selectors">
-                        <button type="button" className="qty-btn" onClick={() => updateCartStrips(item.id, -1, item.stock)} disabled={Number(item.strips || 0) <= 0}>-</button>
+                        <button type="button" className="qty-btn" onClick={() => updateCartStrips(item.id, -1, liveStock)} disabled={Number(item.strips || 0) <= 0}>-</button>
                         <span className="qty-value">{Number(item.strips || 0)}</span>
-                        <button type="button" className="qty-btn" onClick={() => updateCartStrips(item.id, 1, item.stock)} disabled={(Number(item.strips || 0) * item.tabletsPerStrip) >= item.stock}>+</button>
+                        <button type="button" className="qty-btn" onClick={() => updateCartStrips(item.id, 1, liveStock)} disabled={((Number(item.strips || 0) + 1) * item.tabletsPerStrip + Number(item.looseTablets || 0)) > liveStock}>+</button>
                       </div>
                     </div>
                     <div className="strip-qty-row">
                       <span className="strip-label">{t.pos?.looseTabletsLabel || 'Loose Tablets'}:</span>
                       <div className="qty-selectors">
-                        <button type="button" className="qty-btn" onClick={() => updateCartLoose(item.id, -1, item.stock)} disabled={Number(item.looseTablets || 0) <= 0}>-</button>
+                        <button type="button" className="qty-btn" onClick={() => updateCartLoose(item.id, -1, liveStock)} disabled={Number(item.looseTablets || 0) <= 0}>-</button>
                         <span className="qty-value">{Number(item.looseTablets || 0)}</span>
-                        <button type="button" className="qty-btn" onClick={() => updateCartLoose(item.id, 1, item.stock)} disabled={(Number(item.strips || 0) * item.tabletsPerStrip + Number(item.looseTablets || 0)) >= item.stock}>+</button>
+                        <button type="button" className="qty-btn" onClick={() => updateCartLoose(item.id, 1, liveStock)} disabled={(Number(item.strips || 0) * item.tabletsPerStrip + Number(item.looseTablets || 0)) >= liveStock}>+</button>
                       </div>
                     </div>
                     <div className="strip-qty-row total-tablets-row">
@@ -503,9 +520,9 @@ export default function POS({ medicines, updateMedicinesStock, onCheckoutSuccess
                     </div>
                   ) : (
                     <div className="qty-selectors">
-                      <button type="button" className="qty-btn" onClick={() => updateCartQty(item.id, -1, item.stock)} disabled={getCartItemQty(item) <= 1}>-</button>
+                      <button type="button" className="qty-btn" onClick={() => updateCartQty(item.id, -1, liveStock)} disabled={getCartItemQty(item) <= 1}>-</button>
                       <span className="qty-value">{getCartItemQty(item)}</span>
-                      <button type="button" className="qty-btn" onClick={() => updateCartQty(item.id, 1, item.stock)} disabled={getCartItemQty(item) >= item.stock}>+</button>
+                      <button type="button" className="qty-btn" onClick={() => updateCartQty(item.id, 1, liveStock)} disabled={getCartItemQty(item) >= liveStock}>+</button>
                     </div>
                   )}
                   <span className="cart-item-total">৳ {(salePlanByCartItem[item.id]?.reduce((sum, line) => sum + Number(line.lineTotal || 0), 0) || (Number(item.price || 0) * getCartItemQty(item))).toFixed(2)}</span>
@@ -620,7 +637,7 @@ export default function POS({ medicines, updateMedicinesStock, onCheckoutSuccess
                   className="form-control billing-date-input"
                   value={manualPurchaseDate}
                   onChange={(e) => setManualPurchaseDate(e.target.value)}
-                  max={new Date().toISOString().slice(0, 16)}
+                  max={toLocalDateTimeInput()}
                 />
               </div>
             ) : (

@@ -1,43 +1,10 @@
-import { upsertFinancialReport, getFinancialReportByDate } from '../lib/repositories/financialReportsRepo.js';
+import { upsertFinancialReport, getFinancialReportByDate, getAllFinancialReports } from '../lib/repositories/financialReportsRepo.js';
+import { formatDateOnly } from './dateUtils.js';
 
-const todayStr = () => new Date().toISOString().slice(0, 10);
+const todayStr = () => formatDateOnly();
 const nowTimestamp = () => new Date().toISOString();
-const startOfDay = (dateStr) => `${dateStr}T00:00:00.000Z`;
-const endOfDay = (dateStr) => `${dateStr}T23:59:59.999Z`;
-
-const findReport = (reports, dateStr) => reports.find(r => r.reportDate === dateStr);
-
-const ensureDayReport = (reports, dateStr) => {
-  const existing = findReport(reports, dateStr);
-  if (existing) return reports;
-
-  const newReport = {
-    id: `RPT-${dateStr}-${Date.now()}`,
-    reportDate: dateStr,
-    createdAt: nowTimestamp(),
-    lastUpdatedAt: nowTimestamp(),
-    totalSalesAmount: 0,
-    totalPurchaseCost: 0,
-    grossProfit: 0,
-    netProfit: 0,
-    totalCashReceived: 0,
-    totalDueCollected: 0,
-    totalCustomerDueCreated: 0,
-    totalAmountPaidToCompanies: 0,
-    totalCompanyPayable: 0,
-    totalTransactions: 0,
-    totalReturnRefunds: 0,
-    totalDueAdjusted: 0,
-    returnTransactions: [],
-    salesTransactions: [],
-    companyPurchases: [],
-    customerPayments: [],
-    companyPayments: [],
-    isClosed: false
-  };
-
-  return [newReport, ...reports];
-};
+const startOfDay = (dateStr) => `${dateStr}T00:00:00`;
+const endOfDay = (dateStr) => `${dateStr}T23:59:59.999`;
 
 const buildReportFromTransactions = (report, transactions, medicines, customers, companies, returns = []) => {
   const reportDate = report.reportDate;
@@ -68,7 +35,7 @@ const buildReportFromTransactions = (report, transactions, medicines, customers,
 
     let itemCost = 0;
     (tx.items || []).forEach(item => {
-      const med = medicineMap.get(item.id);
+      const med = medicineMap.get(item.medicineId || item.id);
       const cost = med ? Number(med.cost || 0) : Number(item.cost || 0);
       itemCost += cost * Number(item.quantity || 0);
     });
@@ -271,7 +238,7 @@ export async function generateDailyReport(dateStr, transactions, medicines, cust
 
   report = buildReportFromTransactions(report, transactions, medicines, customers, companies, returns);
   report = updateCompanyMetrics(report, companies);
-  report = updateCustomerMetrics(report, companies);
+  report = updateCustomerMetrics(report, customers);
 
   await upsertFinancialReport(report);
   return report;
@@ -320,7 +287,7 @@ export async function ensureTodayReportExists(transactions, medicines, customers
 }
 
 export async function loadReports() {
-  const allReports = await import('../lib/repositories/financialReportsRepo.js').then(m => m.getAllFinancialReports());
+  const allReports = await getAllFinancialReports();
   return allReports || [];
 }
 
@@ -354,7 +321,7 @@ export function filterReports(reports, filterType, customFrom, customTo) {
       break;
     case 'lastMonth':
       fromDate = new Date(today.getFullYear(), today.getMonth() - 1, 1);
-      toDate = new Date(today.getFullYear(), today.getMonth() - 1, 0);
+      toDate = new Date(today.getFullYear(), today.getMonth(), 0);
       break;
     case 'thisYear':
       fromDate = new Date(today.getFullYear(), 0, 1);
@@ -373,8 +340,8 @@ export function filterReports(reports, filterType, customFrom, customTo) {
       toDate = new Date(today);
   }
 
-  const fromStr = fromDate ? fromDate.toISOString().slice(0, 10) : null;
-  const toStr = toDate ? toDate.toISOString().slice(0, 10) : null;
+  const fromStr = fromDate ? formatDateOnly(fromDate) : null;
+  const toStr = toDate ? formatDateOnly(toDate) : null;
 
   if (!fromStr || !toStr) return reports;
 

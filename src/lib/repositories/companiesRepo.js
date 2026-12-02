@@ -1,51 +1,44 @@
-import { supabase } from '../supabaseClient.js';
-import { COMPANY_DB_COLUMNS, COMPANY_TRANSACTION_DB_COLUMNS, mapPayload, mapMany, fromDbPayload, fromDbMany, COMPANY_DB_COLUMNS_REVERSE, COMPANY_TRANSACTION_DB_COLUMNS_REVERSE } from '../dbColumnMaps.js';
+import {
+  deleteCollectionDoc,
+  getCollectionDocs,
+  saveCollectionDoc,
+  saveManyCollectionDocs,
+  subscribeCollection,
+} from '../firestoreStore.js';
+
+const COLLECTION = 'companies';
+const LOCAL_KEY = 'shabab_companies';
+const TX_COLLECTION = 'company_transactions';
+const TX_LOCAL_KEY = 'shabab_company_transactions';
+
+const sortNewestFirst = (a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0);
 
 export async function getAllCompanies() {
-  const { data, error } = await supabase.from('companies').select('*').order('id', { ascending: true });
-  if (error) throw error;
-  return fromDbMany(data || [], COMPANY_DB_COLUMNS_REVERSE);
+  return getCollectionDocs(COLLECTION, LOCAL_KEY);
 }
 
-export async function getCompanyById(id) {
-  const { data, error } = await supabase.from('companies').select('*').eq('id', id).single();
-  if (error) throw error;
-  return fromDbPayload(data, COMPANY_DB_COLUMNS_REVERSE);
+export function subscribeCompanies(onData, onError) {
+  return subscribeCollection(COLLECTION, LOCAL_KEY, onData, null, onError);
 }
 
 export async function upsertCompany(company) {
-  const payload = mapPayload(company, COMPANY_DB_COLUMNS);
-  const { data, error } = await supabase.from('companies').upsert(payload).select();
-  if (error) throw error;
-  return fromDbMany(data || [], COMPANY_DB_COLUMNS_REVERSE);
+  const saved = await saveCollectionDoc(COLLECTION, LOCAL_KEY, company);
+  return [saved];
 }
 
 export async function upsertMany(companies) {
-  const mapped = mapMany(companies, COMPANY_DB_COLUMNS);
-  const { error } = await supabase.from('companies').upsert(mapped);
-  if (error) throw error;
+  return saveManyCollectionDocs(COLLECTION, LOCAL_KEY, companies);
 }
 
 export async function deleteCompany(id) {
-  const { error } = await supabase.from('companies').delete().eq('id', id);
-  if (error) throw error;
+  return deleteCollectionDoc(COLLECTION, LOCAL_KEY, id);
 }
 
 export async function getAllCompanyTransactions() {
-  const { data, error } = await supabase.from('company_transactions').select('*').order('createdAt', { ascending: false });
-  if (error) throw error;
-  return fromDbMany(data || [], COMPANY_TRANSACTION_DB_COLUMNS_REVERSE);
-}
-
-export async function getCompanyTransactionsByCompany(companyId) {
-  const { data, error } = await supabase.from('company_transactions').select('*').eq('company_id', companyId).order('createdAt', { ascending: false });
-  if (error) throw error;
-  return fromDbMany(data || [], COMPANY_TRANSACTION_DB_COLUMNS_REVERSE);
+  return getCollectionDocs(TX_COLLECTION, TX_LOCAL_KEY, sortNewestFirst);
 }
 
 export async function insertCompanyTransaction(entry) {
-  const payload = mapPayload(entry, COMPANY_TRANSACTION_DB_COLUMNS);
-  const { data, error } = await supabase.from('company_transactions').insert(payload).select();
-  if (error) throw error;
-  return fromDbMany(data || [], COMPANY_TRANSACTION_DB_COLUMNS_REVERSE);
+  const saved = await saveCollectionDoc(TX_COLLECTION, TX_LOCAL_KEY, entry);
+  return [saved];
 }
