@@ -2,6 +2,90 @@ const now = () => new Date().toISOString();
 
 const toNumber = (value) => Number(value || 0);
 
+export const EXPIRY_HIGH_RISK_MONTHS = 3;
+
+const pad2 = (value) => String(value).padStart(2, '0');
+
+export const normalizeExpiryDateString = (value) => {
+  const raw = String(value || '').trim();
+  if (!raw) return '';
+  if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) return raw;
+  const parsed = new Date(raw);
+  if (Number.isNaN(parsed.getTime())) return '';
+  return `${parsed.getFullYear()}-${pad2(parsed.getMonth() + 1)}-${pad2(parsed.getDate())}`;
+};
+
+export const parseExpiryDateOnly = (value) => {
+  const normalized = normalizeExpiryDateString(value);
+  if (!normalized) return null;
+  const [y, m, d] = normalized.split('-').map(Number);
+  if (!y || !m || !d) return null;
+  return new Date(y, m - 1, d, 0, 0, 0, 0);
+};
+
+const getTodayMidnight = (referenceDate = new Date()) => (
+  new Date(referenceDate.getFullYear(), referenceDate.getMonth(), referenceDate.getDate(), 0, 0, 0, 0)
+);
+
+const addMonthsMidnight = (baseDate, months) => {
+  const targetYear = baseDate.getFullYear();
+  const targetMonth = baseDate.getMonth() + months;
+  const day = baseDate.getDate();
+  const endOfTargetMonth = new Date(targetYear, targetMonth + 1, 0, 0, 0, 0, 0);
+  const clampedDay = Math.min(day, endOfTargetMonth.getDate());
+  return new Date(targetYear, targetMonth, clampedDay, 0, 0, 0, 0);
+};
+
+export const getExpiryStatus = (expiryDate, referenceDate = new Date()) => {
+  const expDate = parseExpiryDateOnly(expiryDate);
+  if (!expDate) {
+    return {
+      key: 'none',
+      label: 'No Expiry',
+      expiryDate: '',
+      isExpired: false,
+      isHighRisk: false,
+      daysLeft: null,
+    };
+  }
+
+  const today = getTodayMidnight(referenceDate);
+  const highRiskLimit = addMonthsMidnight(today, EXPIRY_HIGH_RISK_MONTHS);
+  const daysLeft = Math.round((expDate.getTime() - today.getTime()) / 86400000);
+  const formatted = normalizeExpiryDateString(expiryDate);
+
+  if (expDate.getTime() < today.getTime()) {
+    return {
+      key: 'expired',
+      label: 'Expired',
+      expiryDate: formatted,
+      isExpired: true,
+      isHighRisk: true,
+      daysLeft,
+    };
+  }
+
+  if (expDate.getTime() <= highRiskLimit.getTime()) {
+    return {
+      key: 'high_risk',
+      label: daysLeft === 0 ? 'High Risk (Expires Today)' : `High Risk (${daysLeft}d left)`,
+      expiryDate: formatted,
+      isExpired: false,
+      isHighRisk: true,
+      daysLeft,
+    };
+  }
+
+  return {
+    key: 'valid',
+    label: 'Valid',
+    expiryDate: formatted,
+    isExpired: false,
+    isHighRisk: false,
+    daysLeft,
+  };
+};
+
 const toBatchNumber = (value) => {
   const numeric = Number(value);
   return Number.isFinite(numeric) && numeric > 0 ? Math.floor(numeric) : null;
@@ -10,59 +94,6 @@ const toBatchNumber = (value) => {
 export const formatBatchLabel = (batchNumber) => {
   const numeric = toBatchNumber(batchNumber);
   return numeric ? `Batch ${numeric}` : '-';
-};
-
-export const isBatchExpired = (batch, today = now().slice(0, 10)) => {
-  if (!batch) return false;
-  const expiry = String(batch.expiryDate || '').slice(0, 10);
-  return expiry ? expiry <= today : false;
-};
-
-export const isBatchExpiringSoon = (batch, today = now().slice(0, 10), days = 90) => {
-  if (!batch) return false;
-  const current = String(batch.expiryDate || '').slice(0, 10);
-  if (!current || current <= today) return false;
-  const currentDate = new Date(`${current}T00:00:00`);
-  const limit = new Date(`${today}T00:00:00`);
-  limit.setDate(limit.getDate() + days);
-  return currentDate <= limit;
-};
-
-export const getBatchExpiryStatus = (batch, today = now().slice(0, 10), days = 90) => {
-  if (!batch) return { key: 'none', label: 'Unknown' };
-  if (isBatchExpired(batch, today)) {
-    return { key: 'expired', label: 'Expired' };
-  }
-  if (isBatchExpiringSoon(batch, today, days)) {
-    return { key: 'expiring-soon', label: 'Expiry Alert' };
-  }
-  return { key: 'active', label: 'Active' };
-};
-
-export const getMedicineExpirySummary = (medicine, today = now().slice(0, 10), days = 90) => {
-  const batches = getMedicineBatches(medicine);
-  const activeBatches = batches.filter((batch) => !isBatchExpired(batch, today));
-  const expiredBatches = batches.filter((batch) => isBatchExpired(batch, today));
-  const expiringBatches = activeBatches.filter((batch) => isBatchExpiringSoon(batch, today, days));
-
-  const activeExpiry = activeBatches.length > 0
-    ? [...activeBatches].sort((a, b) => String(a.expiryDate || '').localeCompare(String(b.expiryDate || '')))[0]?.expiryDate || null
-    : null;
-
-  const earliestExpiry = batches.length > 0
-    ? [...batches].sort((a, b) => String(a.expiryDate || '').localeCompare(String(b.expiryDate || '')))[0]?.expiryDate || null
-    : null;
-
-  return {
-    batches,
-    activeBatches,
-    expiredBatches,
-    expiringBatches,
-    isFullyExpired: batches.length > 0 && expiredBatches.length === batches.length,
-    hasExpiredBatches: expiredBatches.length > 0,
-    hasExpiringBatches: expiringBatches.length > 0,
-    displayExpiry: activeExpiry || earliestExpiry || (medicine?.expiryDate || null),
-  };
 };
 
 export const getNextBatchNumber = (medicine) => {
@@ -82,17 +113,22 @@ const normalizeBatch = (batch, index) => {
     batchLabel: batch.batchLabel || formatBatchLabel(batchNumber),
     id: `batch-${batchNumber}`,
     quantity: toNumber(batch.quantity),
+    expiryDate: normalizeExpiryDateString(batch.expiryDate),
   };
 };
 
 const sortBatchesForSale = (batches = []) => [...batches].sort((a, b) => {
-  const expiryA = new Date(a.expiryDate || 0).getTime();
-  const expiryB = new Date(b.expiryDate || 0).getTime();
-  if (expiryA !== expiryB) return expiryA - expiryB;
+  const expA = parseExpiryDateOnly(a.expiryDate)?.getTime() ?? Number.POSITIVE_INFINITY;
+  const expB = parseExpiryDateOnly(b.expiryDate)?.getTime() ?? Number.POSITIVE_INFINITY;
+  if (expA !== expB) return expA - expB;
 
   const timeA = new Date(a.stockInDate || a.purchaseDate || 0).getTime();
   const timeB = new Date(b.stockInDate || b.purchaseDate || 0).getTime();
   if (timeA !== timeB) return timeA - timeB;
+
+  const batchA = toBatchNumber(a.batchNumber) || 0;
+  const batchB = toBatchNumber(b.batchNumber) || 0;
+  if (batchA !== batchB) return batchA - batchB;
 
   return String(a.id || '').localeCompare(String(b.id || ''));
 });
@@ -108,50 +144,113 @@ export const getMedicineTotalStock = (medicine) => {
   return batches.reduce((sum, batch) => sum + toNumber(batch.quantity), 0);
 };
 
-export const getCurrentSellingBatch = (medicine) => {
-  const batches = sortBatchesForSale(getMedicineBatches(medicine));
-  return batches.find((batch) => {
-    const quantity = toNumber(batch.quantity);
-    const expired = isBatchExpired(batch);
-    return quantity > 0 && !expired;
-  }) || null;
+export const getMedicineSellableStock = (medicine, referenceDate = new Date()) => {
+  const batches = getMedicineBatches(medicine);
+  if (batches.length === 0) {
+    const fallbackStatus = getExpiryStatus(medicine?.expiryDate, referenceDate);
+    return fallbackStatus.isExpired ? 0 : toNumber(medicine?.stock);
+  }
+  return batches.reduce((sum, batch) => {
+    const status = getExpiryStatus(batch.expiryDate, referenceDate);
+    return status.isExpired ? sum : sum + toNumber(batch.quantity);
+  }, 0);
 };
 
-export const getBatchSellingStatus = (medicine, batch) => {
-  const quantity = toNumber(batch?.quantity);
+export const getMedicineExpirySummary = (medicine, referenceDate = new Date()) => {
+  const batches = sortBatchesForSale(getMedicineBatches(medicine));
+  const stockedBatches = batches.filter((b) => toNumber(b.quantity) > 0);
+  const expiredBatches = [];
+  const highRiskBatches = [];
+  const sellableBatches = [];
 
-  if (isBatchExpired(batch)) {
-    return {
-      key: 'expired',
-      label: 'Expired',
-    };
+  for (const batch of stockedBatches) {
+    const status = getExpiryStatus(batch.expiryDate, referenceDate);
+    if (status.isExpired) {
+      expiredBatches.push({ ...batch, expiryStatus: status });
+    } else {
+      sellableBatches.push({ ...batch, expiryStatus: status });
+      if (status.isHighRisk) {
+        highRiskBatches.push({ ...batch, expiryStatus: status });
+      }
+    }
   }
+
+  const expiredStockCount = expiredBatches.reduce((sum, b) => sum + toNumber(b.quantity), 0);
+  const highRiskStockCount = highRiskBatches.reduce((sum, b) => sum + toNumber(b.quantity), 0);
+  const sellableStockCount = sellableBatches.reduce((sum, b) => sum + toNumber(b.quantity), 0);
+
+  const earliestSellableBatch = sellableBatches.find((b) => Boolean(b.expiryDate)) || null;
+  const earliestAnyBatch = stockedBatches.find((b) => Boolean(b.expiryDate)) || null;
+  const nearestRiskBatch = highRiskBatches[0] || expiredBatches[0] || earliestSellableBatch || earliestAnyBatch;
+
+  return {
+    expiredBatches,
+    highRiskBatches,
+    sellableBatches,
+    expiredStockCount,
+    highRiskStockCount,
+    sellableStockCount,
+    earliestSellableExpiry: earliestSellableBatch?.expiryDate || '',
+    earliestAnyExpiry: earliestAnyBatch?.expiryDate || normalizeExpiryDateString(medicine?.expiryDate),
+    nearestStatus: nearestRiskBatch
+      ? getExpiryStatus(nearestRiskBatch.expiryDate, referenceDate)
+      : getExpiryStatus(medicine?.expiryDate, referenceDate),
+    isExpired: expiredBatches.length > 0 && sellableBatches.length === 0,
+    hasExpiredStock: expiredBatches.length > 0,
+    isHighRisk: highRiskBatches.length > 0,
+    hasAnyAlert: expiredBatches.length > 0 || highRiskBatches.length > 0,
+  };
+};
+
+export const getCurrentSellingBatch = (medicine, referenceDate = new Date()) => {
+  const batches = sortBatchesForSale(getMedicineBatches(medicine));
+  return batches.find((batch) => (
+    toNumber(batch.quantity) > 0 &&
+    !getExpiryStatus(batch.expiryDate, referenceDate).isExpired
+  )) || null;
+};
+
+export const getBatchSellingStatus = (medicine, batch, referenceDate = new Date()) => {
+  const quantity = toNumber(batch?.quantity);
+  const expiryStatus = getExpiryStatus(batch?.expiryDate, referenceDate);
 
   if (quantity <= 0) {
     return {
       key: 'completed',
       label: 'Completed / Stock Finished',
+      expiryStatus,
     };
   }
 
-  const currentBatch = getCurrentSellingBatch(medicine);
+  if (expiryStatus.isExpired) {
+    return {
+      key: 'expired',
+      label: 'Expired (Return to Company)',
+      expiryStatus,
+    };
+  }
+
+  const currentBatch = getCurrentSellingBatch(medicine, referenceDate);
   if (currentBatch && toBatchNumber(currentBatch.batchNumber) === toBatchNumber(batch.batchNumber)) {
     return {
       key: 'current',
-      label: 'Currently Selling',
+      label: expiryStatus.isHighRisk ? 'Currently Selling (High Risk)' : 'Currently Selling',
+      expiryStatus,
     };
   }
 
   return {
     key: 'next',
-    label: 'Next Available',
+    label: expiryStatus.isHighRisk ? 'Next Available (High Risk)' : 'Next Available',
+    expiryStatus,
   };
 };
 
-export const getMedicineBatchesWithStatus = (medicine) => {
-  return getMedicineBatches(medicine).map((batch) => ({
+export const getMedicineBatchesWithStatus = (medicine, referenceDate = new Date()) => {
+  return sortBatchesForSale(getMedicineBatches(medicine)).map((batch) => ({
     ...batch,
-    sellingStatus: getBatchSellingStatus(medicine, batch),
+    expiryStatus: getExpiryStatus(batch.expiryDate, referenceDate),
+    sellingStatus: getBatchSellingStatus(medicine, batch, referenceDate),
   }));
 };
 
@@ -170,10 +269,10 @@ export const getLatestMedicineBatch = (medicine) => {
 export const buildMedicineBatch = ({
   batchNumber,
   quantity,
-  expiryDate,
   purchaseCost,
   sellingPrice,
   location,
+  expiryDate = '',
   notes = '',
   stockInDate,
   purchaseDate,
@@ -183,10 +282,10 @@ export const buildMedicineBatch = ({
   batchLabel: formatBatchLabel(batchNumber),
   id: id || `batch-${toBatchNumber(batchNumber) || 1}`,
   quantity: toNumber(quantity),
-  expiryDate: expiryDate || '',
   purchaseCost: toNumber(purchaseCost),
   sellingPrice: toNumber(sellingPrice),
   location: location || '',
+  expiryDate: normalizeExpiryDateString(expiryDate),
   stockInDate: stockInDate || purchaseDate || now(),
   purchaseDate: purchaseDate || stockInDate || now(),
   notes: notes || '',
@@ -199,25 +298,29 @@ export const normalizeMedicineRecord = (medicine) => {
     ? [buildMedicineBatch({
         batchNumber: 1,
         quantity: source.stock,
-        expiryDate: source.expiryDate,
         purchaseCost: source.cost,
         sellingPrice: source.price,
         location: source.location,
+        expiryDate: source.expiryDate || '',
         notes: source.description || '',
         stockInDate: source.createdAt || now(),
       })]
     : [];
   const batches = existingBatches.length > 0 ? existingBatches : fallbackBatch;
   const latestBatch = getLatestMedicineBatch({ batches });
+  const activeSellingBatch = getCurrentSellingBatch({ batches }) || latestBatch;
   const totalStock = getMedicineTotalStock({ batches });
   const normalizedBatches = batches.map(normalizeBatch);
+  const expirySummary = getMedicineExpirySummary({ ...source, batches: normalizedBatches });
 
   return {
     ...source,
-    price: toNumber(source.price ?? latestBatch?.sellingPrice),
-    cost: toNumber(source.cost ?? latestBatch?.purchaseCost),
+    price: toNumber(activeSellingBatch?.sellingPrice ?? source.price),
+    cost: toNumber(activeSellingBatch?.purchaseCost ?? source.cost),
     stock: totalStock,
-    expiryDate: source.expiryDate || latestBatch?.expiryDate || '',
+    sellableStock: expirySummary.sellableStockCount,
+    expiredStock: expirySummary.expiredStockCount,
+    expiryDate: activeSellingBatch?.expiryDate || expirySummary.earliestAnyExpiry || normalizeExpiryDateString(source.expiryDate),
     location: source.location || latestBatch?.location || '',
     tabletsPerStrip: toNumber(source.tabletsPerStrip ?? 1),
     batches: normalizedBatches,
@@ -231,20 +334,15 @@ export const appendMedicineBatch = (medicine, batchInput) => {
     ...batchInput,
     batchNumber: nextBatchNumber,
   })];
-  const latestBatch = batches[batches.length - 1];
-
-  return {
+  return normalizeMedicineRecord({
     ...normalizedMedicine,
-    price: latestBatch.sellingPrice,
-    cost: latestBatch.purchaseCost,
-    expiryDate: latestBatch.expiryDate,
-    location: latestBatch.location,
+    location: batchInput?.location || normalizedMedicine.location,
     batches,
     stock: getMedicineTotalStock({ batches }),
-  };
+  });
 };
 
-export const consumeMedicineStock = (medicine, quantity) => {
+export const consumeMedicineStock = (medicine, quantity, referenceDate = new Date()) => {
   const normalizedMedicine = normalizeMedicineRecord(medicine);
   const remainingToSell = Math.max(0, toNumber(quantity));
   const batches = sortBatchesForSale(getMedicineBatches(normalizedMedicine).map((batch) => ({ ...batch })));
@@ -256,6 +354,7 @@ export const consumeMedicineStock = (medicine, quantity) => {
 
     const available = toNumber(batch.quantity);
     if (available <= 0) return batch;
+    if (getExpiryStatus(batch.expiryDate, referenceDate).isExpired) return batch;
 
     const sold = Math.min(available, remaining);
     remaining -= sold;
@@ -273,19 +372,19 @@ export const consumeMedicineStock = (medicine, quantity) => {
   });
 
   return {
-    medicine: {
+    medicine: normalizeMedicineRecord({
       ...normalizedMedicine,
       batches: updatedBatches,
       stock: getMedicineTotalStock({ batches: updatedBatches }),
-    },
+    }),
     consumedBatches,
     shortfall: remaining,
   };
 };
 
-export const planMedicineSale = (medicine, quantity) => {
+export const planMedicineSale = (medicine, quantity, referenceDate = new Date()) => {
   const normalizedMedicine = normalizeMedicineRecord(medicine);
-  const { medicine: updatedMedicine, consumedBatches, shortfall } = consumeMedicineStock(normalizedMedicine, quantity);
+  const { medicine: updatedMedicine, consumedBatches, shortfall } = consumeMedicineStock(normalizedMedicine, quantity, referenceDate);
   const saleLines = consumedBatches.map((batch) => {
     const lineQuantity = toNumber(batch.consumedQuantity || batch.quantity || 0);
     const linePrice = toNumber(batch.sellingPrice || normalizedMedicine.price || 0);
@@ -294,14 +393,15 @@ export const planMedicineSale = (medicine, quantity) => {
     return {
       medicineId: normalizedMedicine.id,
       medicineName: normalizedMedicine.name,
+      companyName: normalizedMedicine.companyName || '',
       genericName: normalizedMedicine.genericName,
       category: normalizedMedicine.category,
       batchNumber: batch.batchNumber,
       batchLabel: batch.batchLabel || formatBatchLabel(batch.batchNumber),
+      expiryDate: batch.expiryDate || '',
       quantity: lineQuantity,
       price: linePrice,
       cost: lineCost,
-      expiryDate: batch.expiryDate || normalizedMedicine.expiryDate,
       shelfLocation: batch.location || normalizedMedicine.location,
       lineTotal: Number((linePrice * lineQuantity).toFixed(2)),
       lineCostTotal: Number((lineCost * lineQuantity).toFixed(2)),
@@ -316,5 +416,207 @@ export const planMedicineSale = (medicine, quantity) => {
     fulfilledQuantity: saleLines.reduce((sum, line) => sum + toNumber(line.quantity, 0), 0),
     totalSellingAmount: Number(saleLines.reduce((sum, line) => sum + toNumber(line.lineTotal, 0), 0).toFixed(2)),
     totalPurchaseCost: Number(saleLines.reduce((sum, line) => sum + toNumber(line.lineCostTotal, 0), 0).toFixed(2)),
+  };
+};
+
+const normalizeIdentityKey = (value) => String(value || '').trim().toLowerCase().replace(/\s+/g, ' ');
+
+/**
+ * Returns an existing medicine matching the same normalized name and company, or null.
+ */
+export const findDuplicateMedicine = (medicines = [], name, companyName, excludeId = null) => {
+  const targetName = normalizeIdentityKey(name);
+  const targetCompany = normalizeIdentityKey(companyName);
+  if (!targetName || !targetCompany) return null;
+  return (Array.isArray(medicines) ? medicines : []).find((m) => (
+    m?.id !== excludeId &&
+    normalizeIdentityKey(m?.name) === targetName &&
+    normalizeIdentityKey(m?.companyName) === targetCompany
+  )) || null;
+};
+
+/**
+ * Returns the first batch on a medicine matching the normalized expiry date, or null.
+ */
+export const findBatchByExpiry = (medicine, expiryDate) => {
+  if (!medicine) return null;
+  const targetExp = normalizeExpiryDateString(expiryDate);
+  const batches = getMedicineBatches(medicine);
+  return batches.find((b) => normalizeExpiryDateString(b.expiryDate) === targetExp) || null;
+};
+
+/**
+ * Returns true if the given medicine already has a batch with the exact same normalized expiry date.
+ */
+export const hasSameExpiryBatch = (medicine, expiryDate) => {
+  if (!medicine) return false;
+  const targetExp = normalizeExpiryDateString(expiryDate);
+  const batches = getMedicineBatches(medicine);
+  if (batches.length === 0) {
+    return normalizeExpiryDateString(medicine.expiryDate) === targetExp;
+  }
+  return batches.some((b) => normalizeExpiryDateString(b.expiryDate) === targetExp);
+};
+
+/**
+ * Adds stock to an existing batch if the normalized expiry date matches,
+ * or creates a new batch when the expiry date differs.
+ */
+export const addOrMergeBatchByExpiry = (medicine, batchInput) => {
+  const normalizedMedicine = normalizeMedicineRecord(medicine);
+  const targetExp = normalizeExpiryDateString(batchInput?.expiryDate);
+  const addedQty = Math.max(0, toNumber(batchInput?.quantity));
+  const existingBatches = getMedicineBatches(normalizedMedicine);
+  const matchIndex = existingBatches.findIndex(
+    (b) => normalizeExpiryDateString(b.expiryDate) === targetExp
+  );
+
+  if (matchIndex >= 0) {
+    const targetBatch = existingBatches[matchIndex];
+    const nextQty = toNumber(targetBatch.quantity) + addedQty;
+    const nextCost = batchInput?.purchaseCost !== undefined && batchInput?.purchaseCost !== ''
+      ? toNumber(batchInput.purchaseCost)
+      : toNumber(targetBatch.purchaseCost);
+    const nextPrice = batchInput?.sellingPrice !== undefined && batchInput?.sellingPrice !== ''
+      ? toNumber(batchInput.sellingPrice)
+      : toNumber(targetBatch.sellingPrice);
+    const mergedBatch = normalizeBatch({
+      ...targetBatch,
+      quantity: nextQty,
+      purchaseCost: nextCost,
+      sellingPrice: nextPrice,
+      location: batchInput?.location || targetBatch.location || normalizedMedicine.location || '',
+      expiryDate: targetExp,
+      stockInDate: batchInput?.stockInDate || targetBatch.stockInDate || now(),
+      purchaseDate: batchInput?.purchaseDate || targetBatch.purchaseDate || now(),
+      notes: batchInput?.notes || targetBatch.notes || '',
+    }, matchIndex);
+
+    const updatedBatches = existingBatches.map((b, idx) => (idx === matchIndex ? mergedBatch : b));
+    return {
+      medicine: normalizeMedicineRecord({
+        ...normalizedMedicine,
+        location: batchInput?.location || normalizedMedicine.location,
+        batches: updatedBatches,
+        stock: getMedicineTotalStock({ batches: updatedBatches }),
+      }),
+      batch: mergedBatch,
+      isNewBatch: false,
+    };
+  }
+
+  const nextBatchNumber = getNextBatchNumber(normalizedMedicine);
+  const createdBatch = buildMedicineBatch({
+    ...batchInput,
+    batchNumber: nextBatchNumber,
+    expiryDate: targetExp,
+  });
+  const updatedBatches = [...existingBatches, createdBatch];
+  return {
+    medicine: normalizeMedicineRecord({
+      ...normalizedMedicine,
+      location: batchInput?.location || normalizedMedicine.location,
+      batches: updatedBatches,
+      stock: getMedicineTotalStock({ batches: updatedBatches }),
+    }),
+    batch: createdBatch,
+    isNewBatch: true,
+  };
+};
+
+/**
+ * Collects all expired batches across medicines belonging to a given company.
+ */
+export const getExpiredBatchesForCompany = (medicines = [], companyName, referenceDate = new Date()) => {
+  const targetCompany = normalizeIdentityKey(companyName);
+  if (!targetCompany) return [];
+  const results = [];
+
+  for (const med of Array.isArray(medicines) ? medicines : []) {
+    if (normalizeIdentityKey(med?.companyName) !== targetCompany) continue;
+    const normalized = normalizeMedicineRecord(med);
+    for (const batch of normalized.batches || []) {
+      const qty = toNumber(batch.quantity);
+      if (qty <= 0) continue;
+      const status = getExpiryStatus(batch.expiryDate, referenceDate);
+      if (!status.isExpired) continue;
+      const unitCost = toNumber(batch.purchaseCost ?? normalized.cost);
+      results.push({
+        key: `${normalized.id}::${batch.batchNumber}`,
+        medicineId: normalized.id,
+        medicineName: normalized.name,
+        companyName: normalized.companyName,
+        category: normalized.category,
+        animalType: normalized.animalType || 'Other',
+        batchNumber: batch.batchNumber,
+        batchLabel: batch.batchLabel || formatBatchLabel(batch.batchNumber),
+        expiryDate: batch.expiryDate,
+        daysExpired: Math.abs(status.daysLeft || 0),
+        availableQty: qty,
+        unitCost,
+        totalCostValue: Number((qty * unitCost).toFixed(2)),
+      });
+    }
+  }
+
+  return results.sort((a, b) => a.expiryDate.localeCompare(b.expiryDate) || a.medicineName.localeCompare(b.medicineName));
+};
+
+/**
+ * Deducts returned expired quantity from a specific batch on a medicine record.
+ */
+export const deductExpiredBatchStock = (medicine, batchNumber, returnQuantity, referenceDate = new Date()) => {
+  const normalized = normalizeMedicineRecord(medicine);
+  const qtyToReturn = toNumber(returnQuantity);
+  const targetBatchNo = toBatchNumber(batchNumber);
+  if (qtyToReturn <= 0 || !targetBatchNo) {
+    throw new Error('Invalid expired return quantity or batch.');
+  }
+
+  let matched = false;
+  let deductedLine = null;
+  const nextBatches = (normalized.batches || []).map((batch) => {
+    if (toBatchNumber(batch.batchNumber) !== targetBatchNo) return batch;
+    matched = true;
+    const status = getExpiryStatus(batch.expiryDate, referenceDate);
+    if (!status.isExpired) {
+      throw new Error(`${normalized.name} (${batch.batchLabel}) is not expired.`);
+    }
+    const available = toNumber(batch.quantity);
+    if (qtyToReturn > available) {
+      throw new Error(`Return quantity (${qtyToReturn}) exceeds expired stock (${available}) for ${normalized.name} (${batch.batchLabel}).`);
+    }
+    const unitCost = toNumber(batch.purchaseCost ?? normalized.cost);
+    deductedLine = {
+      medicineId: normalized.id,
+      medicineName: normalized.name,
+      batchNumber: batch.batchNumber,
+      batchLabel: batch.batchLabel || formatBatchLabel(batch.batchNumber),
+      expiryDate: batch.expiryDate,
+      quantity: qtyToReturn,
+      previousBatchStock: available,
+      newBatchStock: available - qtyToReturn,
+      unitCost,
+      totalCost: Number((qtyToReturn * unitCost).toFixed(2)),
+    };
+    return {
+      ...batch,
+      quantity: available - qtyToReturn,
+    };
+  });
+
+  if (!matched || !deductedLine) {
+    throw new Error(`Batch ${targetBatchNo} not found on ${normalized.name}.`);
+  }
+
+  const nextMedicine = normalizeMedicineRecord({
+    ...normalized,
+    batches: nextBatches,
+    stock: getMedicineTotalStock({ batches: nextBatches }),
+  });
+
+  return {
+    medicine: nextMedicine,
+    deductedLine,
   };
 };

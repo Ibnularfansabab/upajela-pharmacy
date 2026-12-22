@@ -1,19 +1,29 @@
 import React, { useState } from 'react';
 import './FinanceAuth.css';
+import PasswordInput from './PasswordInput';
 
 const PIN_KEY = 'shabab_finance_pin';
 
 const getStoredPin = () => localStorage.getItem(PIN_KEY) || '1234';
 const setStoredPin = (pin) => localStorage.setItem(PIN_KEY, pin);
 
-export default function FinanceAuth({ onVerified, onLocked }) {
+export default function FinanceAuth({ onVerified, onLocked, onBack, t }) {
   const [pin, setPin] = useState('');
   const [error, setError] = useState('');
   const [isSetup, setIsSetup] = useState(() => !localStorage.getItem(PIN_KEY));
+  const [failedAttempts, setFailedAttempts] = useState(0);
+  const [lockedUntil, setLockedUntil] = useState(0);
 
   const handleSubmit = (e) => {
     e.preventDefault();
     setError('');
+
+    const nowMs = Date.now();
+    if (lockedUntil > nowMs) {
+      const waitSec = Math.ceil((lockedUntil - nowMs) / 1000);
+      setError(`Too many wrong attempts. Try again in ${waitSec}s.`);
+      return;
+    }
 
     if (isSetup) {
       if (pin.length < 4) {
@@ -22,14 +32,25 @@ export default function FinanceAuth({ onVerified, onLocked }) {
       }
       setStoredPin(pin);
       setIsSetup(false);
+      setFailedAttempts(0);
       onVerified?.();
       return;
     }
 
     if (pin === getStoredPin()) {
+      setFailedAttempts(0);
+      setLockedUntil(0);
       onVerified?.();
     } else {
-      setError('Incorrect PIN. Please try again.');
+      const nextAttempts = failedAttempts + 1;
+      setFailedAttempts(nextAttempts);
+      if (nextAttempts >= 5) {
+        setLockedUntil(Date.now() + 30000);
+        setFailedAttempts(0);
+        setError('Too many failed attempts. Please wait 30 seconds before trying again.');
+      } else {
+        setError('Incorrect PIN. Please try again.');
+      }
     }
     setPin('');
   };
@@ -38,6 +59,7 @@ export default function FinanceAuth({ onVerified, onLocked }) {
     setPin('');
     setError('');
     onLocked?.();
+    onBack?.();
   };
 
   return (
@@ -56,14 +78,13 @@ export default function FinanceAuth({ onVerified, onLocked }) {
         <form onSubmit={handleSubmit}>
           <div className="form-group">
             <label className="form-label">{isSetup ? 'Create PIN' : 'Enter PIN'}</label>
-            <input
-              type="password"
+            <PasswordInput
               inputMode="numeric"
               maxLength={6}
               pattern="[0-9]*"
-              className="form-control"
-              style={{ fontSize: '24px', textAlign: 'center', letterSpacing: '8px' }}
+              className="form-control finance-pin-input"
               placeholder="••••"
+              ariaLabelTarget="PIN"
               value={pin}
               onChange={(e) => {
                 const val = e.target.value.replace(/\D/g, '').slice(0, 6);
@@ -82,7 +103,7 @@ export default function FinanceAuth({ onVerified, onLocked }) {
 
           <div className="modal-footer">
             <button type="button" className="btn btn-secondary" onClick={handleCancel}>
-              Cancel
+              {t?.common?.back || '← Back'}
             </button>
             <button type="submit" className="btn btn-primary" disabled={pin.length < 4}>
               {isSetup ? 'Set PIN' : 'Verify'}

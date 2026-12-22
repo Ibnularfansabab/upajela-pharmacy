@@ -19,59 +19,188 @@ import {
   getSecondaryAuth,
   isFirebaseConfigured,
 } from '../firebase.js';
+import { readLocal, writeLocal } from '../localStore.js';
 
+const LOCAL_SESSION_KEY = 'shabab_local_session';
 const LOCAL_LOGGED_IN_KEY = 'shabab_logged_in';
 const LOCAL_ROLE_KEY = 'shabab_role';
+const LOCAL_USERS_KEY = 'shabab_local_users';
+const INTERNAL_DOMAIN = 'upazilapharmacy.local';
+
+const DEFAULT_LOCAL_USERS = [
+  {
+    uid: 'local-admin',
+    name: 'Upazila Admin',
+    username: 'admin',
+    password: 'admin123',
+    role: 'Admin',
+    active: true,
+    createdAt: '2026-01-01T00:00:00.000Z',
+  },
+  {
+    uid: 'local-staff',
+    name: 'Counter Staff',
+    username: 'staff',
+    password: 'staff123',
+    role: 'Staff',
+    active: true,
+    createdAt: '2026-01-01T00:00:00.000Z',
+  },
+];
+
+const localUserListeners = new Set();
+let isBootstrappingAdmin = false;
+
+function notifyLocalUsers(users) {
+  for (const cb of localUserListeners) {
+    try {
+      cb(users);
+    } catch (error) {
+      console.error('Local users listener error:', error);
+    }
+  }
+}
+
+export function getLocalUsers() {
+  const existing = readLocal(LOCAL_USERS_KEY, null);
+  if (Array.isArray(existing) && existing.length > 0) {
+    return existing;
+  }
+  writeLocal(LOCAL_USERS_KEY, DEFAULT_LOCAL_USERS);
+  return DEFAULT_LOCAL_USERS;
+}
+
+export function toLoginEmail(identifier) {
+  const clean = String(identifier || '').trim().toLowerCase();
+  if (!clean) return '';
+  if (clean.includes('@')) return clean;
+  const normalizedUsername = clean.replace(/[^a-z0-9._-]/g, '');
+  return `${normalizedUsername}@${INTERNAL_DOMAIN}`;
+}
+
+export function extractUsername(identifier) {
+  const clean = String(identifier || '').trim();
+  if (!clean) return '';
+  const atIndex = clean.indexOf('@');
+  return atIndex > 0 ? clean.slice(0, atIndex) : clean;
+}
+
+export function authenticateLocalUser(username, password) {
+  const cleanUser = String(username || '').trim().toLowerCase();
+  const cleanPass = String(password || '');
+  const users = getLocalUsers();
+  const matched = users.find(
+    (u) => String(u.username || '').trim().toLowerCase() === cleanUser && u.password === cleanPass
+  );
+
+  if (!matched) {
+    throw new Error('Invalid username or password.');
+  }
+  if (matched.active === false) {
+    throw new Error('This account has been deactivated by an Admin.');
+  }
+
+  const session = {
+    uid: matched.uid,
+    username: matched.username,
+    email: `${matched.username}@${INTERNAL_DOMAIN}`,
+    name: matched.name || matched.username,
+    role: matched.role === 'Admin' ? 'Admin' : 'Staff',
+    isLocalPreview: true,
+  };
+  writeLocal(LOCAL_SESSION_KEY, session);
+  localStorage.setItem(LOCAL_LOGGED_IN_KEY, 'true');
+  localStorage.setItem(LOCAL_ROLE_KEY, session.role);
+  return session;
+}
 
 export function subscribeAuthSession(onSession, onAuthError) {
   if (!isFirebaseConfigured) {
     const loggedIn = localStorage.getItem(LOCAL_LOGGED_IN_KEY) === 'true';
-    const role = localStorage.getItem(LOCAL_ROLE_KEY) || 'Staff';
-    onSession(
-      loggedIn
-        ? { uid: 'local-user', email: 'local@preview', name: role, role, isLocalPreview: true }
-        : null
-    );
+    const storedSession = readLocal(LOCAL_SESSION_KEY, null);
+    if (loggedIn && storedSession) {
+      onSession(storedSession);
+    } else if (loggedIn) {
+      const role = localStorage.getItem(LOCAL_ROLE_KEY) || 'Staff';
+      onSession({
+        uid: role === 'Admin' ? 'local-admin' : 'local-staff',
+        username: role === 'Admin' ? 'admin' : 'staff',
+        email: `${role.toLowerCase()}@${INTERNAL_DOMAIN}`,
+        name: role,
+        role,
+        isLocalPreview: true,
+      });
+    } else {
+      onSession(null);
+    }
     return () => {};
   }
 
-  return onAuthStateChanged(auth, async (firebaseUser) => {
+  let unsubUserDoc = null;
+
+  const unsubAuth = onAuthStateChanged(auth, async (firebaseUser) => {
+    if (unsubUserDoc) {
+      unsubUserDoc();
+      unsubUserDoc = null;
+    }
+
     if (!firebaseUser) {
       onSession(null);
       return;
     }
 
+    const emitProfile = async (profile) => {
+      if (profile?.active === false) {
+        await signOut(auth);
+        onAuthError?.('This account has been deactivated by an Admin.');
+        onSession(null);
+        return;
+      }
+      onSession({
+        uid: firebaseUser.uid,
+        username: profile.username || extractUsername(firebaseUser.email),
+        email: firebaseUser.email || profile.email || '',
+        name: profile.name || profile.username || firebaseUser.email || 'User',
+        role: profile.role === 'Admin' ? 'Admin' : 'Staff',
+      });
+    };
+
     try {
       const userRef = doc(db, 'users', firebaseUser.uid);
-      const userSnap = await getDoc(userRef);
 
-      if (userSnap.exists()) {
-        const profile = userSnap.data();
-        if (profile?.active === false) {
-          await signOut(auth);
-          onAuthError?.('This account has been deactivated by an Admin.');
-          onSession(null);
-          return;
-        }
-        onSession({
-          uid: firebaseUser.uid,
-          email: firebaseUser.email || profile.email || '',
-          name: profile.name || firebaseUser.email || 'User',
-          role: profile.role === 'Admin' ? 'Admin' : 'Staff',
+      if (isBootstrappingAdmin) {
+        unsubUserDoc = onSnapshot(userRef, (snap) => {
+          if (snap.exists()) {
+            emitProfile(snap.data()).catch(console.error);
+          }
         });
         return;
       }
 
-      // If no user doc exists yet and bootstrap hasn't run (e.g. first user created in Console),
-      // promote this first authenticated user to Admin once.
+      const userSnap = await getDoc(userRef);
+
+      if (userSnap.exists()) {
+        await emitProfile(userSnap.data());
+        unsubUserDoc = onSnapshot(userRef, (snap) => {
+          if (!snap.exists()) {
+            signOut(auth).catch(() => {});
+            onSession(null);
+            return;
+          }
+          emitProfile(snap.data()).catch(console.error);
+        });
+        return;
+      }
+
       const bootstrapRef = doc(db, 'settings', 'bootstrap');
       const bootstrapSnap = await getDoc(bootstrapRef);
 
       if (!bootstrapSnap.exists()) {
         const profile = {
           uid: firebaseUser.uid,
+          username: extractUsername(firebaseUser.email) || 'admin',
           email: firebaseUser.email || '',
-          name: firebaseUser.displayName || firebaseUser.email || 'Admin',
+          name: firebaseUser.displayName || extractUsername(firebaseUser.email) || 'Admin',
           role: 'Admin',
           active: true,
           createdAt: new Date().toISOString(),
@@ -87,11 +216,9 @@ export function subscribeAuthSession(onSession, onAuthError) {
           });
           tx.set(userRef, cleanForFirestore(profile));
         });
-        onSession({
-          uid: profile.uid,
-          email: profile.email,
-          name: profile.name,
-          role: 'Admin',
+        await emitProfile(profile);
+        unsubUserDoc = onSnapshot(userRef, (snap) => {
+          if (snap.exists()) emitProfile(snap.data()).catch(console.error);
         });
         return;
       }
@@ -105,6 +232,11 @@ export function subscribeAuthSession(onSession, onAuthError) {
       onSession(null);
     }
   });
+
+  return () => {
+    if (unsubUserDoc) unsubUserDoc();
+    unsubAuth();
+  };
 }
 
 export async function checkNeedsInitialSetup() {
@@ -113,68 +245,103 @@ export async function checkNeedsInitialSetup() {
     const snap = await getDoc(doc(db, 'settings', 'bootstrap'));
     return !snap.exists();
   } catch {
-    // If rules deny unauthenticated reads on settings/bootstrap, fallback gracefully
     return false;
   }
 }
 
-export async function signInWithEmail(email, password) {
+export async function signInWithCredentials(usernameOrEmail, password) {
   if (!isFirebaseConfigured) {
-    throw new Error('Firebase is not configured.');
+    return authenticateLocalUser(usernameOrEmail, password);
   }
-  const cred = await signInWithEmailAndPassword(auth, email.trim(), password);
+  const email = toLoginEmail(usernameOrEmail);
+  const cred = await signInWithEmailAndPassword(auth, email, password);
   return cred.user;
 }
 
-export async function registerFirstAdmin({ name, email, password }) {
+export async function registerFirstAdmin({ name, username, password }) {
   if (!isFirebaseConfigured) {
     throw new Error('Firebase is not configured.');
   }
-  const cred = await createUserWithEmailAndPassword(auth, email.trim(), password);
-  const uid = cred.user.uid;
-  const profile = {
-    uid,
-    name: name.trim() || email.trim(),
-    email: email.trim(),
-    role: 'Admin',
-    active: true,
-    createdAt: new Date().toISOString(),
-  };
+  const email = toLoginEmail(username);
+  const cleanRaw = String(username || '').trim().toLowerCase();
+  const cleanUsername = cleanRaw.includes('@') ? cleanRaw : extractUsername(cleanRaw).toLowerCase();
+  isBootstrappingAdmin = true;
 
   try {
-    await runTransaction(db, async (tx) => {
-      const bootstrapRef = doc(db, 'settings', 'bootstrap');
-      const check = await tx.get(bootstrapRef);
-      if (check.exists()) {
-        throw new Error('An Admin account is already set up. Please sign in instead.');
-      }
-      tx.set(bootstrapRef, {
-        initializedAt: new Date().toISOString(),
-        adminUid: uid,
-      });
-      tx.set(doc(db, 'users', uid), cleanForFirestore(profile));
-    });
-  } catch (error) {
-    await signOut(auth).catch(() => {});
-    throw error;
-  }
+    const cred = await createUserWithEmailAndPassword(auth, email, password);
+    const uid = cred.user.uid;
+    const profile = {
+      uid,
+      name: name.trim() || cleanUsername,
+      username: cleanUsername,
+      email,
+      role: 'Admin',
+      active: true,
+      createdAt: new Date().toISOString(),
+    };
 
-  return profile;
+    try {
+      await runTransaction(db, async (tx) => {
+        const bootstrapRef = doc(db, 'settings', 'bootstrap');
+        const check = await tx.get(bootstrapRef);
+        if (check.exists()) {
+          throw new Error('An Admin account is already set up. Please sign in instead.');
+        }
+        tx.set(bootstrapRef, {
+          initializedAt: new Date().toISOString(),
+          adminUid: uid,
+        });
+        tx.set(doc(db, 'users', uid), cleanForFirestore(profile));
+      });
+    } catch (error) {
+      await signOut(auth).catch(() => {});
+      throw error;
+    }
+
+    return profile;
+  } finally {
+    isBootstrappingAdmin = false;
+  }
 }
 
-export async function createPharmacyUser({ name, email, password, role = 'Staff' }) {
-  if (!isFirebaseConfigured) {
-    throw new Error('User creation requires Firebase to be configured.');
+export async function createPharmacyUser({ name, username, password, role = 'Staff' }) {
+  const cleanRaw = String(username || '').trim().toLowerCase();
+  const cleanUsername = cleanRaw.includes('@') ? cleanRaw : extractUsername(cleanRaw).toLowerCase();
+  if (!cleanUsername) {
+    throw new Error('Please enter a valid username.');
   }
+
+  if (!isFirebaseConfigured) {
+    const users = getLocalUsers();
+    if (users.some((u) => String(u.username || '').toLowerCase() === cleanUsername)) {
+      throw new Error('This username already exists.');
+    }
+    const profile = {
+      uid: `local-${Date.now()}`,
+      name: name.trim() || cleanUsername,
+      username: cleanUsername,
+      password,
+      role: role === 'Admin' ? 'Admin' : 'Staff',
+      active: true,
+      createdAt: new Date().toISOString(),
+    };
+    const next = [...users, profile];
+    writeLocal(LOCAL_USERS_KEY, next);
+    notifyLocalUsers(next);
+    return profile;
+  }
+
+  const email = toLoginEmail(username);
   const secondaryAuth = await getSecondaryAuth();
-  const cred = await createUserWithEmailAndPassword(secondaryAuth, email.trim(), password);
+  const cred = await createUserWithEmailAndPassword(secondaryAuth, email, password);
   const newUid = cred.user.uid;
   await signOut(secondaryAuth).catch(() => {});
 
   const profile = {
     uid: newUid,
-    name: name.trim() || email.trim(),
-    email: email.trim(),
+    name: name.trim() || cleanUsername,
+    username: cleanUsername,
+    email,
     role: role === 'Admin' ? 'Admin' : 'Staff',
     active: true,
     createdAt: new Date().toISOString(),
@@ -186,8 +353,11 @@ export async function createPharmacyUser({ name, email, password, role = 'Staff'
 
 export function subscribePharmacyUsers(onData, onError) {
   if (!isFirebaseConfigured) {
-    onData([]);
-    return () => {};
+    onData(getLocalUsers());
+    localUserListeners.add(onData);
+    return () => {
+      localUserListeners.delete(onData);
+    };
   }
   return onSnapshot(
     collection(db, 'users'),
@@ -205,13 +375,20 @@ export function subscribePharmacyUsers(onData, onError) {
 }
 
 export async function updatePharmacyUser(uid, updates) {
-  if (!isFirebaseConfigured) return;
+  if (!isFirebaseConfigured) {
+    const users = getLocalUsers();
+    const next = users.map((u) => (u.uid === uid ? { ...u, ...updates } : u));
+    writeLocal(LOCAL_USERS_KEY, next);
+    notifyLocalUsers(next);
+    return;
+  }
   await setDoc(doc(db, 'users', uid), cleanForFirestore(updates), { merge: true });
 }
 
 export async function signOutSession() {
   if (!isFirebaseConfigured) {
     localStorage.removeItem(LOCAL_LOGGED_IN_KEY);
+    localStorage.removeItem(LOCAL_SESSION_KEY);
     return;
   }
   await signOut(auth);

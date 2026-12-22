@@ -2,14 +2,22 @@ import React, { useState, useEffect } from 'react';
 import ReceiptModal from './ReceiptModal';
 import './POS.css';
 import ConfirmDialog from './ConfirmDialog';
-import { getCurrentSellingBatch, planMedicineSale } from '../utils/inventoryBatchUtils';
+import {
+  getCurrentSellingBatch,
+  getExpiryStatus,
+  getMedicineExpirySummary,
+  getMedicineSellableStock,
+  planMedicineSale,
+} from '../utils/inventoryBatchUtils';
+
+const BD_PHONE_REGEX = /^01\d{9}$/;
 
 const toLocalDateTimeInput = (date = new Date()) => {
   const pad = (n) => String(n).padStart(2, '0');
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
 };
 
-export default function POS({ medicines, onCompleteSale, onAddCustomer, customers, currentRole, t }) {
+export default function POS({ medicines, onCompleteSale, onAddCustomer, customers, currentRole, onBack, t }) {
   const [searchQuery, setSearchQuery] = useState('');
   const [searchResults, setSearchResults] = useState([]);
   const [cart, setCart] = useState([]);
@@ -30,18 +38,19 @@ export default function POS({ medicines, onCompleteSale, onAddCustomer, customer
   const [checkoutError, setCheckoutError] = useState('');
   const [showBackConfirm, setShowBackConfirm] = useState(false);
 
-  // Search filter
+  // Search filter (show full catalog when search is empty so cashier can add directly or filter)
   useEffect(() => {
     const query = searchQuery.toLowerCase().trim();
     if (!query) {
-      setSearchResults([]);
+      setSearchResults(medicines);
       return;
     }
 
     const filtered = medicines.filter(m => 
       m.name.toLowerCase().includes(query) ||
-      m.genericName.toLowerCase().includes(query) ||
-      m.category.toLowerCase().includes(query)
+      (m.genericName || '').toLowerCase().includes(query) ||
+      (m.companyName || '').toLowerCase().includes(query) ||
+      (m.category || '').toLowerCase().includes(query)
     );
     setSearchResults(filtered);
   }, [searchQuery, medicines]);
@@ -53,7 +62,9 @@ export default function POS({ medicines, onCompleteSale, onAddCustomer, customer
   };
 
   const setCartItemQty = (item, newQty) => {
-    const safeQty = Math.max(1, Math.min(Number(newQty) || 1, item.stock));
+    const liveMed = medicines.find((m) => m.id === item.id) || item;
+    const maxStock = Math.max(1, getMedicineSellableStock(liveMed));
+    const safeQty = Math.max(1, Math.min(Number(newQty) || 1, maxStock));
     if (item.tabletsPerStrip > 1) {
       const newStrips = Math.floor(safeQty / item.tabletsPerStrip);
       const newLoose = safeQty % item.tabletsPerStrip;
@@ -63,18 +74,19 @@ export default function POS({ medicines, onCompleteSale, onAddCustomer, customer
   };
 
   const addToCart = (med) => {
-    if (med.stock <= 0) return;
+    const sellableStock = getMedicineSellableStock(med);
+    if (sellableStock <= 0) return;
     setCheckoutError('');
     setCart(prev => {
       const existing = prev.find(item => item.id === med.id);
       if (existing) {
         const currentQty = getCartItemQty(existing);
         const newQty = currentQty + 1;
-        if (newQty > med.stock) return prev;
+        if (newQty > sellableStock) return prev;
         return prev.map(item => item.id === med.id ? setCartItemQty(item, newQty) : item);
       }
       if (med.tabletsPerStrip > 1) {
-        const initialQty = Math.min(med.tabletsPerStrip, med.stock);
+        const initialQty = Math.min(med.tabletsPerStrip, sellableStock);
         const strips = Math.floor(initialQty / med.tabletsPerStrip);
         const looseTablets = initialQty % med.tabletsPerStrip;
         return [...prev, { ...med, strips, looseTablets, totalTablets: initialQty }];
@@ -156,15 +168,19 @@ export default function POS({ medicines, onCompleteSale, onAddCustomer, customer
     setIsCartDeleteDialogOpen(false);
   };
 
-  const salePlan = cart.flatMap((item) => {
+  const salePlans = cart.map((item) => {
     const currentMedicine = medicines.find((medicine) => medicine.id === item.id) || item;
     const qty = item.tabletsPerStrip > 1 ? (item.totalTablets || 0) : (item.quantity || 0);
-    const plan = planMedicineSale(currentMedicine, qty);
-    return plan.saleLines.map((line) => ({
+    return { item, plan: planMedicineSale(currentMedicine, qty) };
+  });
+
+  const hasStockShortfall = salePlans.some(({ plan }) => Number(plan.shortfall || 0) > 0);
+  const salePlan = salePlans.flatMap(({ item, plan }) =>
+    plan.saleLines.map((line) => ({
       ...line,
       cartItemId: item.id,
-    }));
-  });
+    }))
+  );
 
   const salePlanByCartItem = salePlan.reduce((acc, line) => {
     if (!acc[line.cartItemId]) acc[line.cartItemId] = [];
@@ -174,17 +190,24 @@ export default function POS({ medicines, onCompleteSale, onAddCustomer, customer
 
   // Calculations
   const subtotal = salePlan.reduce((sum, line) => sum + Number(line.lineTotal || 0), 0);
-  const total = Math.max(0, subtotal - discount);
-  const enteredPayment = Number(cashReceived || 0);
-  const cashAmount = Math.min(Math.max(0, enteredPayment), total);
-  const remainingDue = Math.max(0, total - cashAmount);
-  const changeGiven = Math.max(0, cashAmount - total);
-  const customerReady = remainingDue > 0
-    ? (customerMode === 'new'
-        ? Boolean(customerForm.name.trim() && customerForm.phone.trim() && customerForm.address.trim())
-        : Boolean(selectedCustomerId))
-    : true;
-  const canCompleteSale = cart.length > 0 && (!remainingDue || customerReady);
+
+  useEffect(() => {
+    if (discount > subtotal) {
+      setDiscount(Number(subtotal.toFixed(2)));
+    }
+  }, [subtotal, discount]);
+
+  const effectiveDiscount = Math.min(Math.max(0, Number(discount || 0)), subtotal);
+  const total = Number(Math.max(0, subtotal - effectiveDiscount).toFixed(2));
+  const rawPaymentEntered = cashReceived === '' ? 0 : Math.max(0, Number(cashReceived) || 0);
+  const cashAmount = Number(Math.min(rawPaymentEntered, total).toFixed(2));
+  const remainingDue = Number(Math.max(0, total - cashAmount).toFixed(2));
+  const changeGiven = Number(Math.max(0, rawPaymentEntered - total).toFixed(2));
+  const cleanNewCustomerPhone = customerForm.phone.trim();
+  const isNewCustomerPhoneValid = BD_PHONE_REGEX.test(cleanNewCustomerPhone);
+  const customerReady = customerMode === 'new'
+    ? Boolean(customerForm.name.trim() && isNewCustomerPhoneValid && customerForm.address.trim())
+    : Boolean(selectedCustomerId);
 
   // Checkout submission
   const handleCheckout = async (e) => {
@@ -195,13 +218,29 @@ export default function POS({ medicines, onCompleteSale, onAddCustomer, customer
       setCheckoutError(t.pos?.emptyCartTitle || 'Cart is empty.');
       return;
     }
-    const enteredPayment = Number(cashReceived || 0);
-    if (enteredPayment > total) {
-      setCheckoutError(t.pos?.paymentExceedsTotal || 'Cash received cannot exceed the grand total.');
+    if (cart.some((item) => getCartItemQty(item) <= 0)) {
+      setCheckoutError('Please set a quantity greater than 0 for all items in the cart.');
       return;
     }
-    if (remainingDue > 0 && !customerReady) {
-      setCheckoutError(t.pos?.customerRequired || 'Customer information is required for due sales.');
+    if (hasStockShortfall) {
+      setCheckoutError('One or more items exceed available live stock. Please adjust cart quantities.');
+      return;
+    }
+    if (customerMode === 'new') {
+      if (!customerForm.name.trim() || !cleanNewCustomerPhone || !customerForm.address.trim()) {
+        setCheckoutError(t.pos?.newCustomerRequired || 'Please fill in Customer Name, Phone, and Address.');
+        return;
+      }
+      if (!isNewCustomerPhoneValid) {
+        setCheckoutError('Mobile number must be 11 digits long and start with 01 (e.g. 01712345678).');
+        return;
+      }
+      if (customers.some((c) => String(c.phone || '').trim() === cleanNewCustomerPhone)) {
+        setCheckoutError('A customer with this phone number already exists. Please select them from Existing Customer.');
+        return;
+      }
+    } else if (!selectedCustomerId) {
+      setCheckoutError('Please select a customer (or add a new customer) before generating a receipt.');
       return;
     }
 
@@ -217,11 +256,11 @@ export default function POS({ medicines, onCompleteSale, onAddCustomer, customer
       let customerId = selectedCustomerId;
       let newlyCreatedCustomer = null;
 
-      if (customerMode === 'new' && customerForm.name.trim() && customerForm.phone.trim() && customerForm.address.trim()) {
+      if (customerMode === 'new' && customerForm.name.trim() && isNewCustomerPhoneValid && customerForm.address.trim()) {
         const newCustomer = {
-          id: Date.now().toString(),
+          id: `CUST-${Date.now().toString().slice(-4)}-${Math.floor(10 + Math.random() * 90)}`,
           name: customerForm.name.trim(),
-          phone: customerForm.phone.trim(),
+          phone: cleanNewCustomerPhone,
           address: customerForm.address.trim(),
           totalPurchaseAmount: 0,
           cashPaid: 0,
@@ -238,10 +277,12 @@ export default function POS({ medicines, onCompleteSale, onAddCustomer, customer
 
       const transactionItems = salePlan.map((line) => {
         const cartItem = cart.find(ci => ci.id === line.medicineId);
+        const tps = cartItem?.tabletsPerStrip > 1 ? Number(cartItem.tabletsPerStrip) : 1;
         return {
           id: `${line.medicineId}-${line.batchNumber}`,
           medicineId: line.medicineId,
           name: line.medicineName,
+          companyName: line.companyName || cartItem?.companyName || '',
           genericName: line.genericName,
           category: line.category,
           batchNumber: line.batchNumber,
@@ -249,23 +290,26 @@ export default function POS({ medicines, onCompleteSale, onAddCustomer, customer
           quantity: line.quantity,
           price: line.price,
           cost: line.cost,
-          expiryDate: line.expiryDate,
           shelfLocation: line.shelfLocation,
-          strips: cartItem?.tabletsPerStrip > 1 ? (cartItem.strips || 0) : undefined,
-          looseTablets: cartItem?.tabletsPerStrip > 1 ? (cartItem.looseTablets || 0) : undefined,
-          totalTablets: cartItem?.tabletsPerStrip > 1 ? (cartItem.totalTablets || line.quantity) : undefined,
-          tabletsPerStrip: cartItem?.tabletsPerStrip > 1 ? cartItem.tabletsPerStrip : undefined,
+          strips: tps > 1 ? Math.floor(line.quantity / tps) : undefined,
+          looseTablets: tps > 1 ? (line.quantity % tps) : undefined,
+          totalTablets: tps > 1 ? line.quantity : undefined,
+          tabletsPerStrip: tps > 1 ? tps : undefined,
         };
       });
 
       const calculatedSubtotal = salePlan.reduce((sum, line) => sum + Number(line.lineTotal || 0), 0);
-      const calculatedTotal = Math.max(0, calculatedSubtotal - discount);
-      const paymentAmount = Math.min(Math.max(0, enteredPayment), calculatedTotal);
-      const changeGiven = Math.max(0, paymentAmount - calculatedTotal);
-      const remainingDueForReceipt = Math.max(0, calculatedTotal - paymentAmount);
+      const appliedDiscount = Math.min(Math.max(0, Number(discount || 0)), calculatedSubtotal);
+      const calculatedTotal = Number(Math.max(0, calculatedSubtotal - appliedDiscount).toFixed(2));
+      const paymentAmount = Number(Math.min(Math.max(0, rawPaymentEntered), calculatedTotal).toFixed(2));
+      const computedChangeGiven = Number(Math.max(0, rawPaymentEntered - calculatedTotal).toFixed(2));
+      const remainingDueForReceipt = Number(Math.max(0, calculatedTotal - paymentAmount).toFixed(2));
       const paymentType = remainingDueForReceipt === 0 ? 'cash' : paymentAmount === 0 ? 'due' : 'partial';
-      const selectedPurchaseDate = purchaseDateMode === 'manual' && manualPurchaseDate
-        ? new Date(manualPurchaseDate).toISOString()
+      const parsedManualDate = purchaseDateMode === 'manual' && manualPurchaseDate
+        ? new Date(manualPurchaseDate)
+        : null;
+      const selectedPurchaseDate = parsedManualDate && !Number.isNaN(parsedManualDate.getTime())
+        ? parsedManualDate.toISOString()
         : new Date().toISOString();
 
       const transaction = {
@@ -274,10 +318,11 @@ export default function POS({ medicines, onCompleteSale, onAddCustomer, customer
         salesperson: currentRole === 'Admin' ? 'Upazila (Admin)' : 'Assistant',
         items: transactionItems,
         subtotal: calculatedSubtotal,
-        discount,
+        discount: appliedDiscount,
         total: calculatedTotal,
         cashReceived: paymentAmount,
-        changeGiven,
+        tenderedCash: rawPaymentEntered,
+        changeGiven: computedChangeGiven,
         customer: customerInfo,
         paymentType,
         salePlan: transactionItems,
@@ -325,6 +370,9 @@ export default function POS({ medicines, onCompleteSale, onAddCustomer, customer
     setSelectedCustomerId('');
     setCustomerMode('existing');
     setCustomerForm({ name: '', phone: '', address: '' });
+    setPurchaseDateMode('auto');
+    setManualPurchaseDate(toLocalDateTimeInput());
+    setCheckoutError('');
     setShowReceipt(false);
     setCurrentTransaction(null);
   };
@@ -334,6 +382,7 @@ export default function POS({ medicines, onCompleteSale, onAddCustomer, customer
       setShowBackConfirm(true);
     } else {
       clearCartAndReset();
+      onBack?.();
     }
   };
 
@@ -345,11 +394,15 @@ export default function POS({ medicines, onCompleteSale, onAddCustomer, customer
     setSelectedCustomerId('');
     setCustomerMode('existing');
     setCustomerForm({ name: '', phone: '', address: '' });
+    setPurchaseDateMode('auto');
+    setManualPurchaseDate(toLocalDateTimeInput());
+    setCheckoutError('');
     setShowBackConfirm(false);
   };
 
   const confirmBackAndLeave = () => {
     clearCartAndReset();
+    onBack?.();
   };
 
   const cancelBack = () => {
@@ -380,8 +433,9 @@ export default function POS({ medicines, onCompleteSale, onAddCustomer, customer
                   e.preventDefault();
                   if (searchResults.length > 0) {
                     addToCart(searchResults[0]);
-                    setSearchQuery('');
-                    setSearchResults([]);
+                    if (searchQuery.trim()) {
+                      setSearchQuery('');
+                    }
                   }
                 }
               }}
@@ -391,9 +445,12 @@ export default function POS({ medicines, onCompleteSale, onAddCustomer, customer
           <div className="search-results-list">
             {searchResults.map(m => {
               const inCartQty = cart.find(c => c.id === m.id) ? (cart.find(c => c.id === m.id).tabletsPerStrip > 1 ? (cart.find(c => c.id === m.id).totalTablets || 0) : (cart.find(c => c.id === m.id).quantity || 0)) : 0;
-              const remainingStock = m.stock - inCartQty;
+              const sellableStock = getMedicineSellableStock(m);
+              const remainingStock = sellableStock - inCartQty;
               const isLowStock = remainingStock < 15;
               const currentSellingBatch = getCurrentSellingBatch(m);
+              const expSummary = getMedicineExpirySummary(m);
+              const batchExpStatus = currentSellingBatch ? getExpiryStatus(currentSellingBatch.expiryDate) : null;
 
               return (
                 <div key={m.id} className="search-med-item">
@@ -401,23 +458,35 @@ export default function POS({ medicines, onCompleteSale, onAddCustomer, customer
                     <div className="med-name-category">
                       <h4>{m.name}</h4>
                       <span className="badge badge-info">{m.category}</span>
+                      {batchExpStatus?.isHighRisk && (
+                        <span className="badge badge-warning" style={{ fontSize: '10px' }}>
+                          High Risk Expiry
+                        </span>
+                      )}
+                      {sellableStock <= 0 && expSummary.hasExpiredStock && (
+                        <span className="badge badge-danger" style={{ fontSize: '10px' }}>
+                          Expired
+                        </span>
+                      )}
                     </div>
-                    <span className="med-generic">{m.genericName}</span>
-                    <span className="med-location">📍 Shelf: {m.location}</span>
+                    <span className="med-generic">
+                      {[m.genericName, m.companyName].filter(Boolean).join(' • ') || '-'}
+                    </span>
+                    <span className="med-location">📍 Shelf: {m.location || '-'}</span>
                     {currentSellingBatch && (
                       <span className="current-selling-batch-indicator">
-                        Current Selling Batch: <strong>{currentSellingBatch.batchLabel}</strong> — Stock: {currentSellingBatch.quantity}
+                        FEFO Batch: <strong>{currentSellingBatch.batchLabel}</strong> — Stock: {currentSellingBatch.quantity}
+                        {currentSellingBatch.expiryDate ? ` · Exp: ${currentSellingBatch.expiryDate}` : ''}
                       </span>
                     )}
                   </div>
                   <div className="med-status-action">
                     <div className="med-price-stock">
-                      <span className="med-price">৳ {m.price.toFixed(2)}</span>
+                      <span className="med-price">৳ {Number(currentSellingBatch?.sellingPrice ?? m.price ?? 0).toFixed(2)}</span>
                       <span className={`med-stock ${remainingStock <= 0 ? 'out-of-stock' : isLowStock ? 'text-warning' : 'in-stock'}`}>
-                        {remainingStock <= 0 ? t.pos.outOfStock : t.pos.available.replace('{count}', remainingStock)}
-                      </span>
-                      <span className="med-stock" style={{ color: 'var(--text-muted)' }}>
-                        Available Stock: {currentSellingBatch ? currentSellingBatch.quantity : m.stock}
+                        {remainingStock <= 0
+                          ? (expSummary.hasExpiredStock && sellableStock <= 0 ? 'Expired (Not Sellable)' : t.pos.outOfStock)
+                          : t.pos.available.replace('{count}', remainingStock)}
                       </span>
                     </div>
                     <button
@@ -438,7 +507,7 @@ export default function POS({ medicines, onCompleteSale, onAddCustomer, customer
               </div>
             )}
 
-            {!searchQuery.trim() && (
+            {!searchQuery.trim() && medicines.length === 0 && (
               <div className="search-prompt-box">
                 <span className="prompt-icon">💊</span>
                 <h4>{t.pos.readyTitle}</h4>
@@ -454,8 +523,8 @@ export default function POS({ medicines, onCompleteSale, onAddCustomer, customer
         <form className="glass-card cart-card" onSubmit={handleCheckout}>
           <div className="cart-header">
             <div className="cart-header-left">
-              <button type="button" className="btn btn-secondary cart-back-btn" onClick={handleBackClick} title="Clear cart and start over">
-                {t.pos.backButton || '← Back'}
+              <button type="button" className="btn btn-secondary cart-back-btn" onClick={handleBackClick} title="Back to Dashboard">
+                {t.common?.back || t.pos.backButton || '← Back'}
               </button>
               <h3>{t.pos.cartTitle}</h3>
             </div>
@@ -469,7 +538,7 @@ export default function POS({ medicines, onCompleteSale, onAddCustomer, customer
               (() => {
                 const currentMedicine = medicines.find((medicine) => medicine.id === item.id) || item;
                 const currentSellingBatch = getCurrentSellingBatch(currentMedicine);
-                const liveStock = currentMedicine.stock ?? item.stock ?? 0;
+                const liveStock = getMedicineSellableStock(currentMedicine);
 
                 return (
               <div key={item.id} className="cart-item-row">
@@ -483,15 +552,17 @@ export default function POS({ medicines, onCompleteSale, onAddCustomer, customer
                   <span className="cart-item-unit">
                     {salePlanByCartItem[item.id]?.length > 1
                       ? t.pos.batchWiseBilling || 'Batch-wise pricing'
-                      : `৳ ${item.price.toFixed(2)} ${item.tabletsPerStrip > 1 ? t.pos?.perTablet || 'per tablet' : t.pos?.each || 'each'}`}
+                      : `৳ ${Number(currentSellingBatch?.sellingPrice ?? item.price ?? 0).toFixed(2)} ${item.tabletsPerStrip > 1 ? t.pos?.perTablet || 'per tablet' : t.pos?.each || 'each'}`}
                   </span>
                   {salePlanByCartItem[item.id]?.length > 0 && (
                     <span className="cart-item-unit" style={{ display: 'block', fontSize: '11px' }}>
-                      {salePlanByCartItem[item.id].map((line) => line.batchLabel).join(', ')}
+                      {salePlanByCartItem[item.id].map((line) => (
+                        line.expiryDate ? `${line.batchLabel} (Exp: ${line.expiryDate})` : line.batchLabel
+                      )).join(', ')}
                     </span>
                   )}
                   <span className="cart-item-unit" style={{ display: 'block', fontSize: '11px' }}>
-                    Current Selling Batch: {currentSellingBatch?.batchLabel || '-'} · Available Stock: {currentSellingBatch?.quantity ?? liveStock}
+                    FEFO Selling Batch: {currentSellingBatch?.batchLabel || '-'} · Available Stock: {currentSellingBatch?.quantity ?? liveStock}
                   </span>
                 </div>
                 <div className="cart-item-controls">
@@ -579,23 +650,45 @@ export default function POS({ medicines, onCompleteSale, onAddCustomer, customer
 
             <div className="summary-row form-row cash-received-row">
               <span>{remainingDue > 0 ? t.pos.amountPaid : t.pos.cashReceived}</span>
-              <input
-                type="number"
-                min={0}
-                step="0.01"
-                inputMode="decimal"
-                placeholder="0.00"
-                className="form-control cash-received-input"
-                value={cashReceived}
-                onChange={(e) => {
-                  const v = e.target.value;
-                  if (v === '') return setCashReceived('');
-                  const n = parseFloat(v);
-                  if (Number.isNaN(n)) return;
-                  setCashReceived(String(Math.max(0, n)));
-                }}
-              />
+              <div className="cash-input-actions">
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm exact-cash-btn"
+                  onClick={() => {
+                    setCheckoutError('');
+                    setCashReceived(total.toFixed(2));
+                  }}
+                  disabled={cart.length === 0}
+                  title="Fill exact grand total"
+                >
+                  Full Cash
+                </button>
+                <input
+                  type="number"
+                  min={0}
+                  step="0.01"
+                  inputMode="decimal"
+                  placeholder="0.00"
+                  className="form-control cash-received-input"
+                  value={cashReceived}
+                  onChange={(e) => {
+                    setCheckoutError('');
+                    const v = e.target.value;
+                    if (v === '') return setCashReceived('');
+                    const n = parseFloat(v);
+                    if (Number.isNaN(n)) return;
+                    setCashReceived(String(Math.max(0, n)));
+                  }}
+                />
+              </div>
             </div>
+
+            {cart.length > 0 && remainingDue > 0 && (
+              <div className="summary-row due-summary-row">
+                <span>Remaining Due</span>
+                <strong>৳ {remainingDue.toFixed(2)}</strong>
+              </div>
+            )}
 
             {remainingDue > 0 && (
               <div className="summary-row" style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
@@ -648,11 +741,14 @@ export default function POS({ medicines, onCompleteSale, onAddCustomer, customer
             )}
 
             <div className="summary-row form-row">
-              <span>{t.pos.customer}</span>
+              <span>{t.pos.customer} *</span>
               <select
                 className="form-control"
                 value={customerMode}
-                onChange={(e) => setCustomerMode(e.target.value)}
+                onChange={(e) => {
+                  setCheckoutError('');
+                  setCustomerMode(e.target.value);
+                }}
                 disabled={cart.length === 0}
               >
                 <option value="existing">{t.pos.existingCustomer}</option>
@@ -662,11 +758,14 @@ export default function POS({ medicines, onCompleteSale, onAddCustomer, customer
 
             {customerMode === 'existing' && (
               <div className="summary-row form-row">
-                <span>{t.pos.selectCustomer}</span>
+                <span>{t.pos.selectCustomer} *</span>
                 <select
                   className="form-control"
                   value={selectedCustomerId}
-                  onChange={(e) => setSelectedCustomerId(e.target.value)}
+                  onChange={(e) => {
+                    setCheckoutError('');
+                    setSelectedCustomerId(e.target.value);
+                  }}
                 >
                   <option value="">{t.pos.selectPlaceholder}</option>
                   {customers.map((customer) => (
@@ -680,26 +779,44 @@ export default function POS({ medicines, onCompleteSale, onAddCustomer, customer
               <div className="customer-pos-form">
                 <input
                   className="form-control"
-                  placeholder="Customer name"
+                  placeholder="Customer name *"
                   value={customerForm.name}
-                  onChange={(e) => setCustomerForm({ ...customerForm, name: e.target.value })}
+                  onChange={(e) => {
+                    setCheckoutError('');
+                    setCustomerForm({ ...customerForm, name: e.target.value });
+                  }}
                 />
                 <input
+                  type="tel"
+                  inputMode="numeric"
+                  maxLength={11}
                   className="form-control"
-                  placeholder="Phone number"
+                  placeholder="Mobile number (11 digits, e.g. 01712345678) *"
                   value={customerForm.phone}
-                  onChange={(e) => setCustomerForm({ ...customerForm, phone: e.target.value })}
+                  onChange={(e) => {
+                    const digits = e.target.value.replace(/\D/g, '').slice(0, 11);
+                    setCheckoutError('');
+                    setCustomerForm({ ...customerForm, phone: digits });
+                  }}
                 />
+                {customerForm.phone.length > 0 && !isNewCustomerPhoneValid && (
+                  <span style={{ fontSize: '11px', color: 'var(--danger)', fontWeight: 600 }}>
+                    Mobile number must be 11 digits starting with 01 (e.g. 01712345678).
+                  </span>
+                )}
                 <input
                   className="form-control"
-                  placeholder="Address"
+                  placeholder="Address *"
                   value={customerForm.address}
-                  onChange={(e) => setCustomerForm({ ...customerForm, address: e.target.value })}
+                  onChange={(e) => {
+                    setCheckoutError('');
+                    setCustomerForm({ ...customerForm, address: e.target.value });
+                  }}
                 />
               </div>
             )}
 
-            {(cashReceived !== '' || remainingDue === 0) && (
+            {cart.length > 0 && (cashReceived !== '' || remainingDue === 0) && (
               <div className="summary-row change-row animate-fade">
                 <span>{remainingDue > 0 ? 'Amount Paid' : 'Change Given'}</span>
                 <span className="change-val">৳ {remainingDue > 0 ? cashAmount.toFixed(2) : changeGiven.toFixed(2)}</span>
@@ -710,10 +827,15 @@ export default function POS({ medicines, onCompleteSale, onAddCustomer, customer
           <button
             type="submit"
             className="btn btn-primary btn-checkout"
-            disabled={!canCompleteSale || isProcessing}
+            disabled={cart.length === 0 || !customerReady || isProcessing}
           >
             {isProcessing ? 'Processing...' : 'Complete Sale & Print Invoice 🖨️'}
           </button>
+          {cart.length > 0 && !customerReady && !checkoutError && (
+            <div style={{ color: 'var(--text-muted)', fontSize: '12px', marginTop: '6px' }}>
+              Select an existing customer or fill in new customer details (with an 11-digit 01... mobile number) to generate receipt.
+            </div>
+          )}
           {checkoutError && (
             <div style={{ color: 'var(--danger)', fontSize: '13px', marginTop: '8px', fontWeight: 600 }}>
               {checkoutError}

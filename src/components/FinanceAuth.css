@@ -10,3 +10,11 @@
   align-items: center;
   min-height: 200px;
 }
+
+.finance-pin-input {
+  font-size: 24px;
+  text-align: center;
+  letter-spacing: 8px;
+  padding-left: 42px;
+  padding-right: 42px;
+}

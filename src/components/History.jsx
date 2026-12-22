@@ -50,15 +50,15 @@ export default function History({ medicines = [], companies = [], currentRole, t
         break;
       case 'thisMonth':
         from = new Date(today.getFullYear(), today.getMonth(), 1);
-        to = new Date(today.getFullYear(), today.getMonth() + 1, 0);
+        to = new Date(today.getFullYear(), today.getMonth() + 1, 0, 23, 59, 59, 999);
         break;
       case 'lastMonth':
         from = new Date(today.getFullYear(), today.getMonth() - 1, 1);
-        to = new Date(today.getFullYear(), today.getMonth(), 0);
+        to = new Date(today.getFullYear(), today.getMonth(), 0, 23, 59, 59, 999);
         break;
       case 'custom':
-        from = customFrom ? new Date(customFrom) : null;
-        to = customTo ? new Date(customTo) : null;
+        from = customFrom ? new Date(`${customFrom}T00:00:00`) : null;
+        to = customTo ? new Date(`${customTo}T23:59:59.999`) : null;
         break;
       default:
         from = null;
@@ -158,7 +158,6 @@ export default function History({ medicines = [], companies = [], currentRole, t
                 <th>{t.history.tablePurchaseCost}</th>
                 <th>{t.history.tableSellingPrice}</th>
                 <th>{t.history.tableTotal}</th>
-                <th>{t.history.tableExpiry}</th>
                 <th>{t.history.tableShelfLocation}</th>
                 <th>{t.history.tableAddedBy}</th>
               </tr>
@@ -182,7 +181,6 @@ export default function History({ medicines = [], companies = [], currentRole, t
                   <td>{formatAmount(r.purchaseCost)}</td>
                   <td>{formatAmount(r.sellingPrice)}</td>
                   <td>{formatAmount(r.totalAmount)}</td>
-                  <td>{r.expiryDate}</td>
                   <td>{r.shelfLocation || '-'}</td>
                   <td>
                     <span className={`badge ${r.addedBy === 'Admin' ? 'badge-success' : 'badge-info'}`}>

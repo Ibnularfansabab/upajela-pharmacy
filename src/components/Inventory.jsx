@@ -1,19 +1,42 @@
 import React, { useState } from 'react';
 import './Inventory.css';
-import { formatDateOnly, normalizeDate } from '../utils/dateUtils';
 import ConfirmDialog from './ConfirmDialog';
 import { addInventoryHistoryRecord } from '../utils/historyUtils';
 import { addMedicineHistoryRecord, getMedicineHistory } from '../utils/medicineHistoryUtils';
-import { appendMedicineBatch, formatBatchLabel, getBatchExpiryStatus, getMedicineBatchesWithStatus, getMedicineExpirySummary, getMedicineTotalStock, getNextBatchNumber, normalizeMedicineRecord } from '../utils/inventoryBatchUtils';
-import { getLocalizedRackLocations } from '../utils/rackLocations';
-import { VET_CATEGORIES, ANIMAL_TYPES } from '../utils/vetOptions';
+import {
+  addOrMergeBatchByExpiry,
+  findBatchByExpiry,
+  findDuplicateMedicine,
+  formatBatchLabel,
+  getMedicineBatchesWithStatus,
+  getMedicineTotalStock,
+  getNextBatchNumber,
+  normalizeExpiryDateString,
+  normalizeMedicineRecord,
+} from '../utils/inventoryBatchUtils';
+import { VET_CATEGORIES, ANIMAL_TYPES, DEFAULT_PHARMA_COMPANIES } from '../utils/vetOptions';
 
-export default function Inventory({ medicines, onAddMedicine, onUpdateMedicine, onDeleteMedicine, currentRole, alertFilter, setAlertFilter, language, t }) {
-  const TODAY = formatDateOnly();
+const ADD_NEW_COMPANY_VALUE = '__add_new_company__';
+
+export default function Inventory({
+  medicines,
+  companies = [],
+  onAddMedicine,
+  onUpdateMedicine,
+  onDeleteMedicine,
+  onAddCompany,
+  onInventoryCompanyPurchase,
+  currentRole,
+  alertFilter,
+  setAlertFilter,
+  onBack,
+  t,
+}) {
 
   // Filters state
   const [searchTerm, setSearchTerm] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('All');
+  const [companyFilter, setCompanyFilter] = useState('All');
   const [animalTypeFilter, setAnimalTypeFilter] = useState('All');
   // alertFilter and setAlertFilter are managed globally via props
 
@@ -35,34 +58,38 @@ export default function Inventory({ medicines, onAddMedicine, onUpdateMedicine, 
   
   // Form State
   const [formName, setFormName] = useState('');
+  const [formCompany, setFormCompany] = useState('');
+  const [customCompanies, setCustomCompanies] = useState([]);
+  const [isAddingNewCompany, setIsAddingNewCompany] = useState(false);
+  const [newCompanyName, setNewCompanyName] = useState('');
   const [formGeneric, setFormGeneric] = useState('');
   const [formCategory, setFormCategory] = useState('Tablet');
   const [formAnimalType, setFormAnimalType] = useState('Other');
   const [formPrice, setFormPrice] = useState('');
   const [formCost, setFormCost] = useState('');
   const [formStock, setFormStock] = useState('');
-  const [formExpiry, setFormExpiry] = useState('');
-  const [formLocation, setFormLocation] = useState('');
+  const [formExpiryDate, setFormExpiryDate] = useState('');
   const [formDesc, setFormDesc] = useState('');
   const [formRestockQty, setFormRestockQty] = useState('');
   const [formRestockNotes, setFormRestockNotes] = useState('');
+  const [formError, setFormError] = useState('');
 
-  const EXPIRY_WARNING_DAYS = 30;
-  const getMedicineEffectiveExpiry = (med) => {
-    return getMedicineExpirySummary(med, TODAY, EXPIRY_WARNING_DAYS).displayExpiry || normalizeDate(med.expiryDate);
-  };
-
-  const isMedicineFullyExpired = (med) => {
-    return getMedicineExpirySummary(med, TODAY, EXPIRY_WARNING_DAYS).isFullyExpired;
-  };
-
-  const isMedicineHasExpiredBatch = (med) => {
-    return getMedicineExpirySummary(med, TODAY, EXPIRY_WARNING_DAYS).hasExpiredBatches;
-  };
-
-  const isMedicineExpiringSoon = (med) => {
-    return getMedicineExpirySummary(med, TODAY, EXPIRY_WARNING_DAYS).hasExpiringBatches;
-  };
+  const liveDuplicateMedicine = isModalOpen && modalMode !== 'restock'
+    ? findDuplicateMedicine(medicines, formName, isAddingNewCompany ? newCompanyName : formCompany, modalMode === 'edit' ? editingId : null)
+    : null;
+  const incomingNormalizedExpiry = normalizeExpiryDateString(formExpiryDate);
+  const matchingSameExpiryBatch = modalMode === 'add' && liveDuplicateMedicine
+    ? findBatchByExpiry(liveDuplicateMedicine, incomingNormalizedExpiry)
+    : null;
+  const isNewBatchForExistingMedicine = Boolean(
+    modalMode === 'add' &&
+    liveDuplicateMedicine &&
+    !matchingSameExpiryBatch
+  );
+  const isBlockingDuplicate = Boolean(
+    modalMode === 'edit' &&
+    liveDuplicateMedicine
+  );
 
   const formatBatchDate = (value) => {
     if (!value) return '-';
@@ -78,58 +105,98 @@ export default function Inventory({ medicines, onAddMedicine, onUpdateMedicine, 
     return '-';
   };
 
-  // Extract unique categories and animal types for filter
+  // Extract unique categories, companies, and animal types for filters
   const categories = ['All', ...VET_CATEGORIES];
   const animalTypes = ['All', ...new Set(medicines.map(m => m.animalType).filter(Boolean))];
+  const availableCompanies = (() => {
+    const map = new Map();
+    [
+      ...DEFAULT_PHARMA_COMPANIES,
+      ...companies.map((c) => c?.name),
+      ...medicines.map((m) => m?.companyName),
+      ...customCompanies,
+    ].forEach((raw) => {
+      const clean = String(raw || '').trim();
+      if (!clean) return;
+      const key = clean.toLowerCase();
+      if (!map.has(key)) map.set(key, clean);
+    });
+    return [...map.values()].sort((a, b) => a.localeCompare(b));
+  })();
+  const companyFilterOptions = ['All', ...availableCompanies];
 
-  const expiredCount = medicines.filter(m => isMedicineHasExpiredBatch(m)).length;
-  const expiringCount = medicines.filter(m => isMedicineExpiringSoon(m)).length;
   const lowStockCount = medicines.filter(m => getMedicineTotalStock(m) < 15).length;
-  const selectedMedicineBatches = getMedicineBatchesWithStatus(selectedMedicine || {}).map((batch) => {
-    const expiryStatus = getBatchExpiryStatus(batch, TODAY, EXPIRY_WARNING_DAYS);
-    return { ...batch, expiryStatus };
-  });
+  const selectedMedicineBatches = getMedicineBatchesWithStatus(selectedMedicine || {});
 
   // Filtering Logic
   const filteredMedicines = medicines.filter(m => {
+    const q = searchTerm.toLowerCase();
     const matchesSearch = 
-      m.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      m.genericName.toLowerCase().includes(searchTerm.toLowerCase());
+      m.name.toLowerCase().includes(q) ||
+      (m.genericName || '').toLowerCase().includes(q) ||
+      (m.companyName || '').toLowerCase().includes(q);
     
     const matchesCategory = categoryFilter === 'All' || m.category === categoryFilter;
+    const matchesCompany = companyFilter === 'All' || (m.companyName || '').toLowerCase() === companyFilter.toLowerCase();
     const matchesAnimalType = animalTypeFilter === 'All' || m.animalType === animalTypeFilter;
     
-    const isExpired = isMedicineFullyExpired(m);
-    const hasExpiredBatch = isMedicineHasExpiredBatch(m);
-    const isExpiringSoon = isMedicineExpiringSoon(m);
     let matchesAlert = true;
     if (alertFilter === 'Low Stock') {
       matchesAlert = getMedicineTotalStock(m) < 15;
-    } else if (alertFilter === 'Expiring/Expired') {
-      matchesAlert = isExpiringSoon && !isExpired;
-    } else if (alertFilter === 'Expired') {
-      matchesAlert = hasExpiredBatch;
     }
 
-    return matchesSearch && matchesCategory && matchesAnimalType && matchesAlert;
+    return matchesSearch && matchesCategory && matchesCompany && matchesAnimalType && matchesAlert;
   });
+
+  const ensureCompanySaved = (companyName) => {
+    const clean = String(companyName || '').trim();
+    if (!clean) return '';
+    const existsInCompanies = companies.some((c) => String(c?.name || '').trim().toLowerCase() === clean.toLowerCase());
+    if (!existsInCompanies && onAddCompany) {
+      onAddCompany({
+        id: `COMP-${Date.now().toString().slice(-4)}-${Math.floor(10 + Math.random() * 90)}`,
+        name: clean,
+        contact: '',
+        address: '',
+        totalPurchaseAmount: 0,
+        amountPaid: 0,
+        dueAmount: 0,
+        transactionHistory: [],
+      });
+    }
+    return clean;
+  };
+
+  const handleConfirmNewCompany = () => {
+    const clean = newCompanyName.trim();
+    if (!clean) return;
+    setCustomCompanies((prev) => (
+      prev.some((c) => c.toLowerCase() === clean.toLowerCase()) ? prev : [...prev, clean]
+    ));
+    setFormCompany(clean);
+    setIsAddingNewCompany(false);
+    setNewCompanyName('');
+  };
 
   const openAddModal = () => {
     setModalMode('add');
     setEditingId(null);
     setRestockMedicine(null);
     setFormName('');
+    setFormCompany('');
+    setIsAddingNewCompany(false);
+    setNewCompanyName('');
     setFormGeneric('');
     setFormCategory('Tablet');
     setFormAnimalType('Other');
     setFormPrice('');
     setFormCost('');
     setFormStock('');
-    setFormExpiry('');
-    setFormLocation('');
+    setFormExpiryDate('');
     setFormDesc('');
     setFormRestockQty('');
     setFormRestockNotes('');
+    setFormError('');
     setIsModalOpen(true);
   };
 
@@ -139,17 +206,20 @@ export default function Inventory({ medicines, onAddMedicine, onUpdateMedicine, 
     setRestockMedicine(null);
     const normalizedMed = normalizeMedicineRecord(med);
     setFormName(normalizedMed.name);
-    setFormGeneric(normalizedMed.genericName);
+    setFormCompany(normalizedMed.companyName || '');
+    setIsAddingNewCompany(false);
+    setNewCompanyName('');
+    setFormGeneric(normalizedMed.genericName || '');
     setFormCategory(normalizedMed.category);
     setFormAnimalType(normalizedMed.animalType || 'Other');
     setFormPrice(normalizedMed.price);
     setFormCost(normalizedMed.cost);
     setFormStock(normalizedMed.stock);
-    setFormExpiry(normalizedMed.expiryDate);
-    setFormLocation(normalizedMed.location);
+    setFormExpiryDate(normalizedMed.expiryDate || '');
     setFormDesc(normalizedMed.description || '');
     setFormRestockQty('');
     setFormRestockNotes('');
+    setFormError('');
     setIsModalOpen(true);
   };
 
@@ -159,69 +229,86 @@ export default function Inventory({ medicines, onAddMedicine, onUpdateMedicine, 
     const normalizedMed = normalizeMedicineRecord(med);
     setRestockMedicine(normalizedMed);
     setFormName(normalizedMed.name);
-    setFormGeneric(normalizedMed.genericName);
+    setFormCompany(normalizedMed.companyName || '');
+    setIsAddingNewCompany(false);
+    setNewCompanyName('');
+    setFormGeneric(normalizedMed.genericName || '');
     setFormCategory(normalizedMed.category);
     setFormAnimalType(normalizedMed.animalType || 'Other');
     setFormPrice(normalizedMed.price);
     setFormCost(normalizedMed.cost);
     setFormStock('');
-    setFormExpiry('');
-    setFormLocation(normalizedMed.location || '');
+    setFormExpiryDate('');
     setFormDesc(normalizedMed.description || '');
     setFormRestockQty('');
     setFormRestockNotes('');
+    setFormError('');
     setIsModalOpen(true);
   };
 
-  const handleFormSubmit = (e) => {
+  const handleFormSubmit = async (e) => {
     e.preventDefault();
+    setFormError('');
+
+    const resolvedCompany = String(isAddingNewCompany ? newCompanyName : formCompany).trim();
+    const normalizedExpiry = normalizeExpiryDateString(formExpiryDate);
 
     if (modalMode === 'restock' && restockMedicine) {
       const existing = normalizeMedicineRecord(restockMedicine);
+      const companyName = resolvedCompany || existing.companyName || '-';
       const addedQty = parseInt(formRestockQty) || 0;
       const newStock = Number(existing.stock || 0) + addedQty;
       const newPrice = formPrice !== '' ? parseFloat(formPrice) : existing.price;
       const newCost = formCost !== '' ? parseFloat(formCost) : existing.cost;
-      const newExpiry = formExpiry || existing.expiryDate;
-      const newLocation = formLocation.trim() || existing.location;
-      const nextBatchNumber = getNextBatchNumber(existing);
+      const newLocation = existing.location || '';
 
-      const newBatch = {
-        batchNumber: nextBatchNumber,
-        batchLabel: formatBatchLabel(nextBatchNumber),
+      const { medicine: updatedMed, batch: targetBatch } = addOrMergeBatchByExpiry({
+        ...existing,
+        companyName: resolvedCompany || existing.companyName || '',
+        description: formDesc.trim() || existing.description,
+      }, {
         quantity: addedQty,
-        expiryDate: newExpiry,
         purchaseCost: newCost,
         sellingPrice: newPrice,
         location: newLocation,
+        expiryDate: normalizedExpiry,
         stockInDate: new Date().toISOString(),
         purchaseDate: new Date().toISOString(),
         notes: formRestockNotes.trim(),
-      };
+      });
+      const targetBatchLabel = targetBatch?.batchLabel || formatBatchLabel(targetBatch?.batchNumber);
 
-      const updatedMed = appendMedicineBatch({
-        ...existing,
-        description: formDesc.trim() || existing.description,
-      }, newBatch);
-
-      onUpdateMedicine(updatedMed);
+      try {
+        await onUpdateMedicine(updatedMed);
+      } catch (err) {
+        setFormError(err?.message || 'Failed to restock medicine.');
+        return;
+      }
+      if (companyName !== '-' && addedQty > 0 && newCost > 0) {
+        await onInventoryCompanyPurchase?.({
+          companyName,
+          medicineName: updatedMed.name,
+          quantity: addedQty,
+          unitCost: newCost,
+        });
+      }
       addInventoryHistoryRecord({
         medicineName: updatedMed.name,
-        companyName: '-',
+        companyName,
         category: updatedMed.category,
         animalType: updatedMed.animalType,
-        batchNo: newBatch.batchLabel,
-        batchLabel: newBatch.batchLabel,
+        batchNo: targetBatchLabel,
+        batchLabel: targetBatchLabel,
         previousStock: Number(existing.stock || 0),
         addedQuantity: addedQty,
         newTotalStock: newStock,
         purchaseCost: newCost,
         sellingPrice: newPrice,
         totalAmount: Number((newCost * addedQty).toFixed(2)),
-        expiryDate: newExpiry,
         shelfLocation: newLocation,
         addedBy: currentRole,
         action: 'Stock In',
+        notes: normalizedExpiry ? `Expiry: ${normalizedExpiry}` : '',
       }, currentRole);
 
       addMedicineHistoryRecord({
@@ -236,71 +323,161 @@ export default function Inventory({ medicines, onAddMedicine, onUpdateMedicine, 
         currentStock: newStock,
         purchaseCost: newCost,
         sellingPrice: newPrice,
-        expiryDate: newExpiry,
         shelfLocation: newLocation,
-        batchNo: newBatch.batchLabel,
-        supplier: '-',
-        notes: formRestockNotes.trim() || `Stock In via ${currentRole}`,
+        batchNo: targetBatchLabel,
+        supplier: companyName,
+        notes: [formRestockNotes.trim() || `Stock In via ${currentRole}`, normalizedExpiry ? `Exp: ${normalizedExpiry}` : ''].filter(Boolean).join(' • '),
       }, currentRole);
-
-      if (normalizeDate(newExpiry) !== normalizeDate(existing.expiryDate)) {
-        addMedicineHistoryRecord({
-          medicineId: existing.id,
-          medicineName: updatedMed.name,
-          genericName: updatedMed.genericName,
-          category: updatedMed.category,
-          animalType: updatedMed.animalType,
-          action: 'Status Changed',
-          previousStock: Number(existing.stock || 0),
-          addedQuantity: addedQty,
-          currentStock: newStock,
-          purchaseCost: newCost,
-          sellingPrice: newPrice,
-          expiryDate: newExpiry,
-          shelfLocation: newLocation,
-          batchNo: newBatch.batchLabel,
-          supplier: '-',
-          notes: `Expiry date changed from ${existing.expiryDate} to ${newExpiry}`,
-        }, currentRole);
-      }
 
       setIsModalOpen(false);
       return;
     }
 
+    if (!resolvedCompany) {
+      setFormError('Please select or add a company name.');
+      return;
+    }
+
+    const duplicate = findDuplicateMedicine(
+      medicines,
+      formName,
+      resolvedCompany,
+      modalMode === 'edit' ? editingId : null
+    );
+
+    if (modalMode === 'add' && duplicate) {
+      const existing = normalizeMedicineRecord(duplicate);
+      const addedQty = Math.max(0, parseInt(formStock, 10) || 0);
+      const newStock = Number(existing.stock || 0) + addedQty;
+      const newPrice = parseFloat(formPrice);
+      const newCost = parseFloat(formCost);
+
+      const { medicine: updatedMed, batch: targetBatch, isNewBatch } = addOrMergeBatchByExpiry({
+        ...existing,
+        genericName: formGeneric.trim() || existing.genericName,
+        description: formDesc.trim() || existing.description,
+      }, {
+        quantity: addedQty,
+        purchaseCost: newCost,
+        sellingPrice: newPrice,
+        location: existing.location || '',
+        expiryDate: normalizedExpiry,
+        stockInDate: new Date().toISOString(),
+        purchaseDate: new Date().toISOString(),
+        notes: formDesc.trim() || (normalizedExpiry ? `Added with expiry ${normalizedExpiry}` : ''),
+      });
+      const targetBatchLabel = targetBatch?.batchLabel || formatBatchLabel(targetBatch?.batchNumber);
+
+      try {
+        await onUpdateMedicine(updatedMed);
+      } catch (err) {
+        setFormError(err?.message || 'Failed to add stock for medicine.');
+        return;
+      }
+
+      if (addedQty > 0 && newCost > 0) {
+        await onInventoryCompanyPurchase?.({
+          companyName: resolvedCompany,
+          medicineName: updatedMed.name,
+          quantity: addedQty,
+          unitCost: newCost,
+        });
+      }
+
+      addInventoryHistoryRecord({
+        medicineName: updatedMed.name,
+        companyName: resolvedCompany,
+        category: updatedMed.category,
+        animalType: updatedMed.animalType,
+        batchNo: targetBatchLabel,
+        batchLabel: targetBatchLabel,
+        previousStock: Number(existing.stock || 0),
+        addedQuantity: addedQty,
+        newTotalStock: newStock,
+        purchaseCost: newCost,
+        sellingPrice: newPrice,
+        totalAmount: Number((newCost * addedQty).toFixed(2)),
+        shelfLocation: updatedMed.location,
+        addedBy: currentRole,
+        action: 'Stock In',
+        notes: normalizedExpiry ? `Expiry: ${normalizedExpiry}` : '',
+      }, currentRole);
+
+      addMedicineHistoryRecord({
+        medicineId: existing.id,
+        medicineName: updatedMed.name,
+        genericName: updatedMed.genericName,
+        category: updatedMed.category,
+        animalType: updatedMed.animalType,
+        action: 'Stock In',
+        previousStock: Number(existing.stock || 0),
+        addedQuantity: addedQty,
+        currentStock: newStock,
+        purchaseCost: newCost,
+        sellingPrice: newPrice,
+        shelfLocation: updatedMed.location,
+        batchNo: targetBatchLabel,
+        supplier: resolvedCompany,
+        notes: `${isNewBatch ? 'New batch created' : 'Added to same-expiry batch'} (${normalizedExpiry ? `Exp: ${normalizedExpiry}` : 'No expiry'})`,
+      }, currentRole);
+
+      setIsModalOpen(false);
+      return;
+    }
+
+    if (duplicate) {
+      setFormError(`"${formName.trim()}" from "${resolvedCompany}" already exists in inventory.`);
+      return;
+    }
+
+    const existingForEdit = modalMode === 'edit' ? medicines.find(m => m.id === editingId) : null;
     const payload = {
       name: formName.trim(),
+      companyName: resolvedCompany,
       genericName: formGeneric.trim(),
       category: formCategory,
       animalType: formAnimalType,
       price: parseFloat(formPrice),
       cost: parseFloat(formCost),
       stock: parseInt(formStock),
-      expiryDate: formExpiry,
-      location: formLocation.trim(),
+      expiryDate: normalizedExpiry,
+      location: existingForEdit?.location || '',
       description: formDesc.trim()
     };
 
     if (modalMode === 'add') {
       const newMed = {
         ...payload,
-        id: `MED-${Math.floor(100 + Math.random() * 900)}`,
+        id: `MED-${Date.now().toString().slice(-4)}-${Math.floor(10 + Math.random() * 90)}`,
         batches: payload.stock > 0 ? [{
           batchNumber: 1,
           batchLabel: 'Batch 1',
           quantity: payload.stock,
-          expiryDate: payload.expiryDate,
           purchaseCost: payload.cost,
           sellingPrice: payload.price,
           location: payload.location,
+          expiryDate: normalizedExpiry,
           stockInDate: new Date().toISOString(),
           notes: '',
         }] : []
       };
-      onAddMedicine(newMed);
+      try {
+        await onAddMedicine(newMed);
+      } catch (err) {
+        setFormError(err?.message || 'Failed to add medicine.');
+        return;
+      }
+      if (newMed.stock > 0 && newMed.cost > 0) {
+        await onInventoryCompanyPurchase?.({
+          companyName: resolvedCompany,
+          medicineName: newMed.name,
+          quantity: newMed.stock,
+          unitCost: newMed.cost,
+        });
+      }
       addInventoryHistoryRecord({
         medicineName: newMed.name,
-        companyName: '-',
+        companyName: resolvedCompany,
         category: newMed.category,
         animalType: newMed.animalType,
         batchNo: newMed.batches[0]?.batchLabel || formatBatchLabel(newMed.batches[0]?.batchNumber),
@@ -311,7 +488,6 @@ export default function Inventory({ medicines, onAddMedicine, onUpdateMedicine, 
         purchaseCost: newMed.cost,
         sellingPrice: newMed.price,
         totalAmount: newMed.cost * newMed.stock,
-        expiryDate: newMed.expiryDate,
         shelfLocation: newMed.location,
         addedBy: currentRole,
         action: 'Stock In',
@@ -329,11 +505,10 @@ export default function Inventory({ medicines, onAddMedicine, onUpdateMedicine, 
         currentStock: newMed.stock,
         purchaseCost: newMed.cost,
         sellingPrice: newMed.price,
-        expiryDate: newMed.expiryDate,
         shelfLocation: newMed.location,
         batchNo: newMed.batches[0]?.batchLabel || formatBatchLabel(newMed.batches[0]?.batchNumber),
-        supplier: '-',
-        notes: `Medicine created by ${currentRole}`,
+        supplier: resolvedCompany,
+        notes: `Medicine created by ${currentRole}${normalizedExpiry ? ` (Exp: ${normalizedExpiry})` : ''}`,
       }, currentRole);
     } else {
       const originalMed = medicines.find(m => m.id === editingId);
@@ -345,20 +520,39 @@ export default function Inventory({ medicines, onAddMedicine, onUpdateMedicine, 
         stock: getMedicineTotalStock(originalMed),
       });
 
-      const updatedBatches = (updatedMed.batches || []).map(batch => ({
-        ...batch,
-        sellingPrice: payload.price,
-      }));
+      const currentSellingBatch = getMedicineBatchesWithStatus(updatedMed).find((b) => b.sellingStatus?.key === 'current')
+        || (updatedMed.batches || [])[updatedMed.batches.length - 1];
+      const priceChanged = Number(payload.price) !== Number(originalMed?.price);
+      const costChanged = Number(payload.cost) !== Number(originalMed?.cost);
+      const expiryChanged = normalizedExpiry !== normalizeExpiryDateString(originalMed?.expiryDate);
+
+      const updatedBatches = (updatedMed.batches || []).map(batch => {
+        if (!currentSellingBatch || batch.batchNumber !== currentSellingBatch.batchNumber) {
+          return batch;
+        }
+        return {
+          ...batch,
+          sellingPrice: priceChanged ? payload.price : batch.sellingPrice,
+          purchaseCost: costChanged ? payload.cost : batch.purchaseCost,
+          expiryDate: expiryChanged ? normalizedExpiry : batch.expiryDate,
+        };
+      });
 
       const finalMed = normalizeMedicineRecord({
         ...updatedMed,
         batches: updatedBatches,
       });
 
-      onUpdateMedicine(finalMed);
+      ensureCompanySaved(resolvedCompany);
+      try {
+        await onUpdateMedicine(finalMed);
+      } catch (err) {
+        setFormError(err?.message || 'Failed to update medicine.');
+        return;
+      }
       addInventoryHistoryRecord({
         medicineName: updatedMed.name,
-        companyName: '-',
+        companyName: resolvedCompany,
         category: updatedMed.category,
         animalType: updatedMed.animalType,
         batchNo: '-',
@@ -368,7 +562,6 @@ export default function Inventory({ medicines, onAddMedicine, onUpdateMedicine, 
         purchaseCost: updatedMed.cost,
         sellingPrice: updatedMed.price,
         totalAmount: updatedMed.cost * updatedMed.stock,
-        expiryDate: updatedMed.expiryDate,
         shelfLocation: updatedMed.location,
         addedBy: currentRole,
         action: 'Edit',
@@ -386,10 +579,9 @@ export default function Inventory({ medicines, onAddMedicine, onUpdateMedicine, 
         currentStock: updatedMed.stock,
         purchaseCost: updatedMed.cost,
         sellingPrice: updatedMed.price,
-        expiryDate: updatedMed.expiryDate,
         shelfLocation: updatedMed.location,
         batchNo: '-',
-        supplier: '-',
+        supplier: resolvedCompany,
         notes: `Medicine details edited by ${currentRole}`,
       }, currentRole);
 
@@ -406,32 +598,10 @@ export default function Inventory({ medicines, onAddMedicine, onUpdateMedicine, 
           currentStock: updatedMed.stock,
           purchaseCost: updatedMed.cost,
           sellingPrice: updatedMed.price,
-          expiryDate: updatedMed.expiryDate,
           shelfLocation: updatedMed.location,
           batchNo: '-',
           supplier: '-',
           notes: 'Low stock warning - stock below 15',
-        }, currentRole);
-      }
-
-      if (originalMed && normalizeDate(updatedMed.expiryDate) !== normalizeDate(originalMed.expiryDate)) {
-        addMedicineHistoryRecord({
-          medicineId: updatedMed.id,
-          medicineName: updatedMed.name,
-          genericName: updatedMed.genericName,
-          category: updatedMed.category,
-          animalType: updatedMed.animalType,
-          action: 'Status Changed',
-          previousStock: updatedMed.stock,
-          addedQuantity: 0,
-          currentStock: updatedMed.stock,
-          purchaseCost: updatedMed.cost,
-          sellingPrice: updatedMed.price,
-          expiryDate: updatedMed.expiryDate,
-          shelfLocation: updatedMed.location,
-          batchNo: '-',
-          supplier: '-',
-          notes: `Expiry date changed from ${originalMed.expiryDate} to ${updatedMed.expiryDate}`,
         }, currentRole);
       }
     }
@@ -460,7 +630,6 @@ export default function Inventory({ medicines, onAddMedicine, onUpdateMedicine, 
           newTotalStock: 0,
           purchaseCost: Number(med.cost || 0),
           sellingPrice: Number(med.price || 0),
-          expiryDate: med.expiryDate,
           shelfLocation: med.location,
           batchNo: '-',
           batchLabel: '-',
@@ -503,9 +672,14 @@ export default function Inventory({ medicines, onAddMedicine, onUpdateMedicine, 
           <h2>{t.inventory.title}</h2>
           <p className="subtitle">{t.inventory.subtitle}</p>
         </div>
-        <button className="btn btn-primary" onClick={openAddModal}>
-          {t.inventory.addButton}
-        </button>
+        <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', alignItems: 'center' }}>
+          <button type="button" className="btn btn-secondary" onClick={onBack}>
+            {t.common?.back || '← Back'}
+          </button>
+          <button className="btn btn-primary" onClick={openAddModal}>
+            {t.inventory.addButton}
+          </button>
+        </div>
       </div>
 
       {/* Filters Toolbar */}
@@ -520,6 +694,19 @@ export default function Inventory({ medicines, onAddMedicine, onUpdateMedicine, 
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
             />
+          </div>
+
+          <div className="form-group no-margin">
+            <label className="form-label">{t.inventory.companyFilterLabel || 'Company'}</label>
+            <select
+              className="form-control"
+              value={companyFilter}
+              onChange={(e) => setCompanyFilter(e.target.value)}
+            >
+              {companyFilterOptions.map(comp => (
+                <option key={comp} value={comp}>{comp}</option>
+              ))}
+            </select>
           </div>
 
           <div className="form-group no-margin">
@@ -557,18 +744,9 @@ export default function Inventory({ medicines, onAddMedicine, onUpdateMedicine, 
             >
               <option value="All">{t.inventory.allItems}</option>
               <option value="Low Stock">{t.inventory.lowStockFilter} ({lowStockCount})</option>
-              <option value="Expiring/Expired">{t.inventory.expiryFilter} ({expiringCount})</option>
-              <option value="Expired">{t.inventory.expiredFilter} ({expiredCount})</option>
             </select>
           </div>
         </div>
-      </div>
-
-      {/* Debug: System date reference */}
-      <div style={{ fontSize: '11px', color: 'var(--text-muted)', marginTop: '8px', textAlign: 'right' }}>
-        System date reference: <strong style={{ color: 'var(--text-secondary)' }}>{TODAY}</strong> &nbsp;|&nbsp; 
-        Expired: <strong style={{ color: 'var(--danger)' }}>{expiredCount}</strong> &nbsp;|&nbsp; 
-        Expiring: <strong style={{ color: 'var(--warning)' }}>{expiringCount}</strong>
       </div>
 
       {/* Inventory Table */}
@@ -579,6 +757,7 @@ export default function Inventory({ medicines, onAddMedicine, onUpdateMedicine, 
               <tr>
                 <th>{t.inventory.tableId}</th>
                 <th>{t.inventory.tableBrand}</th>
+                <th>{t.inventory.tableCompany || 'Company'}</th>
                 <th>{t.inventory.tableGeneric}</th>
                 <th>{t.inventory.tableCategory}</th>
                 <th>{t.inventory.tableAnimalType || 'Animal Type'}</th>
@@ -586,7 +765,6 @@ export default function Inventory({ medicines, onAddMedicine, onUpdateMedicine, 
                 <th>{t.inventory.tablePrice}</th>
                 <th>{t.inventory.tableCost}</th>
                 <th>{t.inventory.tableLocation}</th>
-                <th>{t.inventory.tableExpiry}</th>
                 <th>{t.inventory.tableActions}</th>
               </tr>
             </thead>
@@ -594,14 +772,9 @@ export default function Inventory({ medicines, onAddMedicine, onUpdateMedicine, 
               {filteredMedicines.map(m => {
                 const totalStock = getMedicineTotalStock(m);
                 const isLowStock = totalStock < 15;
-                const hasExpiredBatch = isMedicineHasExpiredBatch(m);
-                const isExpiringSoon = isMedicineExpiringSoon(m);
-                const effectiveExpiry = getMedicineEffectiveExpiry(m);
+                const activeBatchesCount = (m.batches || []).filter((b) => Number(b.quantity || 0) > 0).length;
 
-                let rowClass = "";
-                if (hasExpiredBatch) rowClass = "row-expired";
-                else if (isExpiringSoon) rowClass = "row-expiring-soon";
-                else if (isLowStock) rowClass = "row-low-stock";
+                const rowClass = isLowStock ? "row-low-stock" : "";
 
                 return (
                   <tr key={m.id} className={rowClass}>
@@ -609,11 +782,15 @@ export default function Inventory({ medicines, onAddMedicine, onUpdateMedicine, 
                     <td>
                       <div className="med-title-cell">
                         <strong>{m.name}</strong>
-                        {hasExpiredBatch && <span className="cell-badge badge-danger">Expired</span>}
-                        {!hasExpiredBatch && isExpiringSoon && <span className="cell-badge badge-warning">Soon</span>}
+                        {activeBatchesCount > 1 && (
+                          <span className="badge badge-info" style={{ fontSize: '10px' }}>
+                            {activeBatchesCount} batches
+                          </span>
+                        )}
                       </div>
                     </td>
-                    <td className="generic-cell">{m.genericName}</td>
+                    <td>{m.companyName || '-'}</td>
+                    <td className="generic-cell">{m.genericName || '-'}</td>
                     <td><span className="badge badge-info">{m.category}</span></td>
                     <td><span className="badge badge-info">{m.animalType || 'Other'}</span></td>
                     <td>
@@ -623,12 +800,7 @@ export default function Inventory({ medicines, onAddMedicine, onUpdateMedicine, 
                     </td>
                     <td>৳ {m.price.toFixed(2)}</td>
                     <td>৳ {m.cost.toFixed(2)}</td>
-                    <td>{m.location}</td>
-                    <td>
-                      <span className={hasExpiredBatch ? 'text-danger' : isExpiringSoon ? 'text-warning' : ''}>
-                        {effectiveExpiry}
-                      </span>
-                    </td>
+                    <td>{m.location || '-'}</td>
                     <td>
                       <div className="action-buttons">
                         <button 
@@ -652,13 +824,15 @@ export default function Inventory({ medicines, onAddMedicine, onUpdateMedicine, 
                         >
                           ✏️
                         </button>
-                        <button 
-                          className="btn btn-secondary btn-sm delete-btn"
-                          onClick={() => handleDelete(m.id)}
-                          title="Delete"
-                        >
-                          🗑️
-                        </button>
+                        {currentRole === 'Admin' && (
+                          <button 
+                            className="btn btn-secondary btn-sm delete-btn"
+                            onClick={() => handleDelete(m.id)}
+                            title="Delete"
+                          >
+                            🗑️
+                          </button>
+                        )}
                       </div>
                     </td>
                   </tr>
@@ -667,7 +841,7 @@ export default function Inventory({ medicines, onAddMedicine, onUpdateMedicine, 
 
               {filteredMedicines.length === 0 && (
                 <tr>
-                  <td colSpan={11} className="empty-table-cell">
+                  <td colSpan={12} className="empty-table-cell">
                     {t.inventory.empty}
                   </td>
                 </tr>
@@ -701,8 +875,75 @@ export default function Inventory({ medicines, onAddMedicine, onUpdateMedicine, 
                     className="form-control"
                     value={formName}
                     readOnly={modalMode === 'restock'}
-                    onChange={(e) => setFormName(e.target.value)}
+                    onChange={(e) => {
+                      setFormError('');
+                      setFormName(e.target.value);
+                    }}
                   />
+                </div>
+
+                <div className="form-group">
+                  <label className="form-label" htmlFor="mCompany">{t.inventory.companyLabel || 'Company Name *'}</label>
+                  {!isAddingNewCompany ? (
+                    <select
+                      id="mCompany"
+                      className="form-control"
+                      value={formCompany}
+                      required={modalMode !== 'restock'}
+                      disabled={modalMode === 'restock'}
+                      onChange={(e) => {
+                        setFormError('');
+                        if (e.target.value === ADD_NEW_COMPANY_VALUE) {
+                          setIsAddingNewCompany(true);
+                          setNewCompanyName('');
+                        } else {
+                          setFormCompany(e.target.value);
+                        }
+                      }}
+                    >
+                      <option value="">{t.inventory.companyPlaceholder || 'Select Company'}</option>
+                      {availableCompanies.map(comp => (
+                        <option key={comp} value={comp}>{comp}</option>
+                      ))}
+                      <option value={ADD_NEW_COMPANY_VALUE}>
+                        {t.inventory.addNewCompanyOption || '+ Add New Company...'}
+                      </option>
+                    </select>
+                  ) : (
+                    <div style={{ display: 'flex', gap: '6px' }}>
+                      <input
+                        type="text"
+                        id="mCompanyNew"
+                        required
+                        placeholder={t.inventory.newCompanyPlaceholder || 'Enter new company name'}
+                        className="form-control"
+                        value={newCompanyName}
+                        onChange={(e) => {
+                          setFormError('');
+                          setNewCompanyName(e.target.value);
+                        }}
+                        autoFocus
+                      />
+                      <button
+                        type="button"
+                        className="btn btn-primary btn-sm"
+                        onClick={handleConfirmNewCompany}
+                        disabled={!newCompanyName.trim()}
+                      >
+                        Add
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        onClick={() => {
+                          setIsAddingNewCompany(false);
+                          setNewCompanyName('');
+                        }}
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  )}
                 </div>
 
                 <div className="form-group">
@@ -710,7 +951,6 @@ export default function Inventory({ medicines, onAddMedicine, onUpdateMedicine, 
                   <input
                     type="text"
                     id="mGeneric"
-                    required
                     placeholder={t.inventory.genericPlaceholder}
                     className="form-control"
                     value={formGeneric}
@@ -742,28 +982,11 @@ export default function Inventory({ medicines, onAddMedicine, onUpdateMedicine, 
                     className="form-control"
                     value={formAnimalType}
                     onChange={(e) => setFormAnimalType(e.target.value)}
+                    disabled={modalMode === 'restock'}
                     required
                   >
                     {ANIMAL_TYPES.map(type => (
                       <option key={type} value={type}>{type}</option>
-                    ))}
-                  </select>
-                </div>
-
-                <div className="form-group">
-                  <label className="form-label" htmlFor="mLocation">{t.inventory.locationLabel}</label>
-                  <select
-                    id="mLocation"
-                    className="form-control"
-                    value={formLocation}
-                    onChange={(e) => setFormLocation(e.target.value)}
-                    required
-                  >
-                    <option value="">{t.inventory.locationPlaceholder || 'Select Rack Location'}</option>
-                    {getLocalizedRackLocations(t, language).map(loc => (
-                      <option key={loc.value} value={loc.value}>
-                        {loc.label}
-                      </option>
                     ))}
                   </select>
                 </div>
@@ -832,14 +1055,16 @@ export default function Inventory({ medicines, onAddMedicine, onUpdateMedicine, 
                 )}
 
                 <div className="form-group">
-                  <label className="form-label" htmlFor="mExpiry">{t.inventory.expiryLabel}</label>
+                  <label className="form-label" htmlFor="mExpiryDate">Expiry Date</label>
                   <input
                     type="date"
-                    id="mExpiry"
-                    required
+                    id="mExpiryDate"
                     className="form-control"
-                    value={formExpiry}
-                    onChange={(e) => setFormExpiry(e.target.value)}
+                    value={formExpiryDate}
+                    onChange={(e) => {
+                      setFormError('');
+                      setFormExpiryDate(e.target.value);
+                    }}
                   />
                 </div>
               </div>
@@ -856,12 +1081,58 @@ export default function Inventory({ medicines, onAddMedicine, onUpdateMedicine, 
                 />
               </div>
 
+              {modalMode === 'add' && liveDuplicateMedicine && !formError && (
+                <div
+                  role="status"
+                  style={{
+                    color: 'var(--info)',
+                    background: 'var(--info-light)',
+                    border: '1px solid rgba(59, 130, 246, 0.35)',
+                    borderRadius: 'var(--radius-sm)',
+                    padding: '10px 12px',
+                    fontSize: '13px',
+                    fontWeight: 600,
+                    marginBottom: '12px',
+                  }}
+                >
+                  {matchingSameExpiryBatch
+                    ? `"${formName.trim()}" from "${String(isAddingNewCompany ? newCompanyName : formCompany).trim()}" already has ${matchingSameExpiryBatch.batchLabel} with ${incomingNormalizedExpiry ? `expiry ${incomingNormalizedExpiry}` : 'no expiry date'}. Saving will add stock to ${matchingSameExpiryBatch.batchLabel}.`
+                    : `"${formName.trim()}" from "${String(isAddingNewCompany ? newCompanyName : formCompany).trim()}" already exists. Saving with ${incomingNormalizedExpiry ? `expiry ${incomingNormalizedExpiry}` : 'this expiry'} will create a new batch (${formatBatchLabel(getNextBatchNumber(liveDuplicateMedicine))}).`}
+                </div>
+              )}
+
+              {(formError || isBlockingDuplicate) && (
+                <div
+                  role="alert"
+                  style={{
+                    color: 'var(--danger)',
+                    background: 'var(--danger-light)',
+                    border: '1px solid rgba(239, 68, 68, 0.35)',
+                    borderRadius: 'var(--radius-sm)',
+                    padding: '10px 12px',
+                    fontSize: '13px',
+                    fontWeight: 600,
+                    marginBottom: '12px',
+                  }}
+                >
+                  {formError || `"${formName.trim()}" from "${String(isAddingNewCompany ? newCompanyName : formCompany).trim()}" already exists in inventory.`}
+                </div>
+              )}
+
               <div className="modal-footer">
                 <button type="button" className="btn btn-secondary" onClick={() => setIsModalOpen(false)}>
                   {t.inventory.cancel}
                 </button>
-                <button type="submit" className="btn btn-primary">
-                  {modalMode === 'restock' ? t.inventory.restockButton : modalMode === 'add' ? t.inventory.saveProduct : t.inventory.applyChanges}
+                <button type="submit" className="btn btn-primary" disabled={isBlockingDuplicate}>
+                  {modalMode === 'restock'
+                    ? t.inventory.restockButton
+                    : matchingSameExpiryBatch
+                      ? 'Add to Existing Batch'
+                      : isNewBatchForExistingMedicine
+                        ? 'Add as New Batch'
+                        : modalMode === 'add'
+                          ? t.inventory.saveProduct
+                          : t.inventory.applyChanges}
                 </button>
               </div>
             </form>
@@ -930,19 +1201,18 @@ export default function Inventory({ medicines, onAddMedicine, onUpdateMedicine, 
                               <th style={{ width: '50px' }}>#</th>
                               <th>{t.history.tableBatch || 'Batch'}</th>
                               <th>{t.inventory.batchQtyLabel || 'Quantity'}</th>
+                              <th>Expiry Date</th>
                               <th>{t.inventory.tableCost}</th>
                               <th>{t.inventory.tablePrice}</th>
                               <th>{t.inventory.tableLocation}</th>
                               <th>{t.inventory.batchPurchaseDateLabel || 'Purchase Date'}</th>
-                              <th>{t.inventory.tableExpiry}</th>
-                              <th>{t.inventory.expiryStatusLabel || 'Expiry Status'}</th>
                               <th>{t.inventory.batchStatusLabel || 'Status'}</th>
                               <th>{t.common.notes || 'Notes'}</th>
                             </tr>
                           </thead>
                           <tbody>
                             {selectedMedicineBatches.map((batch, idx) => (
-                              <tr key={batch.batchNumber || idx} className={batch.sellingStatus.key === 'current' ? 'row-current-selling' : ''}>
+                              <tr key={batch.batchNumber || idx} className={batch.sellingStatus.key === 'current' ? 'row-current-selling' : batch.sellingStatus.key === 'expired' ? 'row-expired' : ''}>
                                 <td><strong>{idx + 1}</strong></td>
                                 <td>{batch.batchLabel || formatBatchLabel(batch.batchNumber)}</td>
                                 <td>
@@ -950,16 +1220,23 @@ export default function Inventory({ medicines, onAddMedicine, onUpdateMedicine, 
                                     {batch.quantity}
                                   </span>
                                 </td>
+                                <td>
+                                  {batch.expiryDate ? (
+                                    <div>
+                                      <div>{batch.expiryDate}</div>
+                                      {batch.expiryStatus?.isExpired && (
+                                        <span className="badge badge-danger" style={{ fontSize: '10px', marginTop: '2px' }}>EXPIRED</span>
+                                      )}
+                                      {!batch.expiryStatus?.isExpired && batch.expiryStatus?.isHighRisk && (
+                                        <span className="badge badge-warning" style={{ fontSize: '10px', marginTop: '2px' }}>HIGH RISK</span>
+                                      )}
+                                    </div>
+                                  ) : '-'}
+                                </td>
                                 <td>৳ {Number(batch.purchaseCost || 0).toFixed(2)}</td>
                                 <td>৳ {Number(batch.sellingPrice || 0).toFixed(2)}</td>
                                 <td>{batch.location || '-'}</td>
                                 <td>{formatBatchDate(batch.purchaseDate || batch.stockInDate)}</td>
-                                <td>{batch.expiryDate || '-'}</td>
-                                <td>
-                                  <span className={`badge ${batch.expiryStatus?.key === 'expired' ? 'badge-danger' : batch.expiryStatus?.key === 'expiring-soon' ? 'badge-warning' : 'badge-success'}`}>
-                                    {batch.expiryStatus?.label || 'Active'}
-                                  </span>
-                                </td>
                                 <td>
                                   <span className={`badge ${batch.sellingStatus.key === 'completed' || batch.sellingStatus.key === 'expired' ? 'badge-danger' : batch.sellingStatus.key === 'current' ? 'badge-success' : 'badge-info'}`}>
                                     {`${batch.batchLabel || formatBatchLabel(batch.batchNumber)} — Stock: ${batch.quantity} — ${batch.sellingStatus.label}`}
@@ -997,7 +1274,6 @@ export default function Inventory({ medicines, onAddMedicine, onUpdateMedicine, 
                           <th>{t.history.tableNewTotal || 'Current Stock'}</th>
                           <th>{t.inventory.tableCost}</th>
                           <th>{t.inventory.tablePrice}</th>
-                          <th>{t.inventory.tableExpiry}</th>
                           <th>{t.inventory.tableLocation}</th>
                           <th>{t.history.tableAddedBy || 'Updated By'}</th>
                           <th>{t.common.notes || 'Notes'}</th>
@@ -1014,7 +1290,7 @@ export default function Inventory({ medicines, onAddMedicine, onUpdateMedicine, 
                               </span>
                             </td>
                             <td>{r.medicineName}</td>
-                            <td>{r.genericName}</td>
+                            <td>{r.genericName || '-'}</td>
                             <td>{r.category}</td>
                             <td>{r.batchLabel || formatHistoryBatchLabel(r.batchNo)}</td>
                             <td>{r.previousStock ?? '-'}</td>
@@ -1022,7 +1298,6 @@ export default function Inventory({ medicines, onAddMedicine, onUpdateMedicine, 
                             <td>{r.currentStock ?? r.newTotalStock ?? '-'}</td>
                             <td>৳ {Number(r.purchaseCost || 0).toFixed(2)}</td>
                             <td>৳ {Number(r.sellingPrice || 0).toFixed(2)}</td>
-                            <td>{r.expiryDate || '-'}</td>
                             <td>{r.shelfLocation || '-'}</td>
                             <td>
                               <span className={`badge ${r.updatedBy === 'Admin' ? 'badge-success' : 'badge-info'}`}>

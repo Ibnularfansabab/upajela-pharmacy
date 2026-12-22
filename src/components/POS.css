@@ -33,7 +33,7 @@
 }
 
 .cart-card {
-  overflow: hidden;
+  overflow-y: auto;
   min-height: 0;
 }
 
@@ -234,8 +234,9 @@
 }
 
 .cart-items-container {
-  flex: 1;
-  min-height: 0;
+  flex: 1 0 auto;
+  min-height: 120px;
+  max-height: 300px;
   overflow-y: auto;
   display: flex;
   flex-direction: column;
@@ -444,6 +445,23 @@
 
 .discount-input[type=number] {
   -moz-appearance: textfield;
+}
+
+.cash-input-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.exact-cash-btn {
+  white-space: nowrap;
+  font-size: 12px;
+  padding: 6px 10px;
+}
+
+.due-summary-row {
+  color: var(--danger);
+  font-weight: 600;
 }
 
 .cash-received-input {

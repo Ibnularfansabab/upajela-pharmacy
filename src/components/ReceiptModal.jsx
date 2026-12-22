@@ -122,8 +122,14 @@ export default function ReceiptModal({ transaction, onClose, t }) {
             <div className="receipt-divider dashed" />
             <div className="totals-row">
               <span>{text.cashReceived}</span>
-              <span>৳{safeNumber(transaction.cashReceived, 0).toFixed(2)}</span>
+              <span>৳{safeNumber(transaction.tenderedCash ?? transaction.cashReceived, 0).toFixed(2)}</span>
             </div>
+            {safeNumber(transaction.total, 0) > safeNumber(transaction.cashReceived, 0) && (
+              <div className="totals-row">
+                <span>Due Added:</span>
+                <span>৳{(safeNumber(transaction.total, 0) - safeNumber(transaction.cashReceived, 0)).toFixed(2)}</span>
+              </div>
+            )}
             <div className="totals-row">
               <span>{text.changeGiven}</span>
               <span>৳{safeNumber(transaction.changeGiven, 0).toFixed(2)}</span>

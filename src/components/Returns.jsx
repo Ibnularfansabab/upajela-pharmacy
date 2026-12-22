@@ -1,8 +1,18 @@
 ﻿import React, { useState } from 'react';
-import { isBatchExpired, normalizeMedicineRecord } from '../utils/inventoryBatchUtils';
 
-export default function Returns({ transactions, medicines, customers, returns, onProcessReturn, currentRole, t }) {
+const formatReturnReason = (reason, t) => {
+  switch (reason) {
+    case 'wrong': return t?.returns?.reasonWrong || 'Wrong medicine given';
+    case 'damaged': return t?.returns?.reasonDamaged || 'Damaged packaging';
+    case 'changed_mind': return t?.returns?.reasonChangedMind || 'Customer changed mind';
+    case 'other': return t?.returns?.reasonOther || 'Other';
+    default: return reason || '-';
+  }
+};
+
+export default function Returns({ transactions, medicines, customers, returns, onProcessReturn, currentRole, onBack, t }) {
   const [customerSearch, setCustomerSearch] = useState('');
+  const [invoiceSearch, setInvoiceSearch] = useState('');
   const [customerResults, setCustomerResults] = useState([]);
   const [selectedCustomer, setSelectedCustomer] = useState(null);
   const [selectedTransaction, setSelectedTransaction] = useState(null);
@@ -10,6 +20,31 @@ export default function Returns({ transactions, medicines, customers, returns, o
   const [returnReason, setReturnReason] = useState('');
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
+
+  const liveCustomer = selectedCustomer
+    ? (customers.find((c) => c.id === selectedCustomer.id) || selectedCustomer)
+    : (selectedTransaction?.customer?.id
+      ? (customers.find((c) => c.id === selectedTransaction.customer.id) || selectedTransaction.customer)
+      : null);
+
+  const searchByInvoice = () => {
+    setError('');
+    setSuccess('');
+    const trimmed = invoiceSearch.trim().toLowerCase();
+    if (!trimmed) return;
+    const match = (transactions || []).find((tx) => String(tx?.id || '').toLowerCase() === trimmed)
+      || (transactions || []).find((tx) => String(tx?.id || '').toLowerCase().includes(trimmed));
+    if (!match) {
+      setError(t.returns?.invoiceNotFound || 'Invoice not found.');
+      return;
+    }
+    const txCustomer = match.customer?.id
+      ? (customers.find((c) => c.id === match.customer.id) || match.customer)
+      : null;
+    setSelectedCustomer(txCustomer);
+    setCustomerResults([]);
+    selectInvoice(match);
+  };
 
   const searchCustomer = () => {
     setError('');
@@ -70,19 +105,15 @@ export default function Returns({ transactions, medicines, customers, returns, o
     return medicines.find(m => m.id === medicineId);
   };
 
-  const getBatchExpiryStatus = (medicineId, batchNumber) => {
-    const med = getMedicine(medicineId);
-    if (!med) return false;
-    const normalized = normalizeMedicineRecord(med);
-    const batch = normalized.batches.find(b => b.batchNumber === batchNumber);
-    if (!batch) return false;
-    return isBatchExpired(batch);
-  };
-
   const getAlreadyReturnedQty = (item) => {
     if (!selectedTransaction || !returns.length) return 0;
+    const medId = item.medicineId || item.id;
     return returns
-      .filter(r => r.originalInvoiceId === selectedTransaction.id && r.medicineId === item.medicineId && r.batchNumber === item.batchNumber)
+      .filter((r) => (
+        r.originalInvoiceId === selectedTransaction.id &&
+        r.medicineId === medId &&
+        Number(r.batchNumber || 0) === Number(item.batchNumber || 0)
+      ))
       .reduce((sum, r) => sum + (r.returnQuantity || 0), 0);
   };
 
@@ -91,24 +122,37 @@ export default function Returns({ transactions, medicines, customers, returns, o
     return Math.max(0, (item.quantity || 0) - alreadyReturned);
   };
 
+  const getEffectiveUnitPrice = (item) => {
+    if (!selectedTransaction) return Number(item?.price || 0);
+    const subtotal = Number(selectedTransaction.subtotal || 0);
+    const total = Number(selectedTransaction.total ?? subtotal);
+    const ratio = subtotal > 0 ? Math.max(0, Math.min(1, total / subtotal)) : 1;
+    return Number(item?.price || 0) * ratio;
+  };
+
   const getTotalRefund = () => {
     if (!selectedTransaction) return 0;
-    return selectedTransaction.items.reduce((sum, item) => {
+    const rawTotal = selectedTransaction.items.reduce((sum, item) => {
       const returnQty = returnItems[item.id] || 0;
-      return sum + (returnQty * (item.price || 0));
+      return sum + (returnQty * getEffectiveUnitPrice(item));
     }, 0);
+    const alreadyRefunded = returns
+      .filter((r) => r.originalInvoiceId === selectedTransaction.id)
+      .reduce((sum, r) => sum + Number(r.refundAmount || 0), 0);
+    const maxRemainingRefund = Math.max(0, Number(selectedTransaction.total || 0) - alreadyRefunded);
+    return Number(Math.min(rawTotal, maxRemainingRefund).toFixed(2));
   };
 
   const getRefundBreakdown = () => {
-    if (!selectedTransaction || !selectedCustomer) return null;
+    if (!selectedTransaction || !liveCustomer) return null;
     const returnAmount = getTotalRefund();
     if (returnAmount === 0) return null;
 
     const isDueSale = selectedTransaction.paymentType === 'due' || selectedTransaction.paymentType === 'partial';
-    const previousDue = isDueSale ? Number(selectedCustomer.dueAmount || 0) : 0;
+    const previousDue = isDueSale ? Number(liveCustomer.dueAmount || 0) : 0;
     const dueAdjustment = Math.min(previousDue, returnAmount);
-    const newDue = Math.max(0, previousDue - returnAmount);
-    const cashRefund = returnAmount - dueAdjustment;
+    const newDue = Math.max(0, previousDue - dueAdjustment);
+    const cashRefund = Number((returnAmount - dueAdjustment).toFixed(2));
 
     return {
       returnAmount,
@@ -137,7 +181,7 @@ export default function Returns({ transactions, medicines, customers, returns, o
     }
 
     if (num > availableQty) {
-      setError(t.returns?.exceedsSoldQuantity || 'Return quantity cannot exceed sold quantity.');
+      setError(t.returns?.exceededSoldQuantity || 'Return quantity cannot exceed sold quantity.');
       setReturnItems(prev => ({ ...prev, [itemId]: availableQty }));
       return;
     }
@@ -159,27 +203,31 @@ export default function Returns({ transactions, medicines, customers, returns, o
 
     const returnAmount = getTotalRefund();
     const isDueSale = selectedTransaction.paymentType === 'due' || selectedTransaction.paymentType === 'partial';
-    const previousDue = isDueSale && selectedCustomer ? Number(selectedCustomer.dueAmount || 0) : 0;
+    const previousDue = isDueSale && liveCustomer ? Number(liveCustomer.dueAmount || 0) : 0;
     const totalDueAdjustment = Math.min(previousDue, returnAmount);
-    const totalCashRefund = Number((returnAmount - totalDueAdjustment).toFixed(2));
+
+    const selectedLines = selectedTransaction.items
+      .map((item) => ({ item, returnQty: returnItems[item.id] || 0 }))
+      .filter(({ returnQty }) => returnQty > 0);
+
+    const missingMed = selectedLines.find(({ item }) => !getMedicine(item.medicineId || item.id));
+    if (missingMed) {
+      setError(`"${missingMed.item.name}" is no longer in inventory and cannot be restored.`);
+      return;
+    }
+
+    const rawLineSum = selectedLines.reduce(
+      (sum, { item, returnQty }) => sum + (returnQty * getEffectiveUnitPrice(item)),
+      0
+    );
 
     const returnRecords = [];
-    for (const item of selectedTransaction.items) {
-      const returnQty = returnItems[item.id] || 0;
-      if (returnQty <= 0) continue;
-
-      if (getBatchExpiryStatus(item.medicineId, item.batchNumber)) {
-        setError(t.returns?.expiredReturnBlocked || 'Expired medicine cannot be returned.');
-        return;
-      }
-
-      const medicine = getMedicine(item.medicineId);
-      if (!medicine) continue;
-
-      const refundAmount = Number((returnQty * item.price).toFixed(2));
-      const itemRefundRatio = returnAmount > 0 ? refundAmount / returnAmount : 0;
-      const itemDueAdjustment = Number((totalDueAdjustment * itemRefundRatio).toFixed(2));
-      const itemCashRefund = Number((totalCashRefund * itemRefundRatio).toFixed(2));
+    for (const { item, returnQty } of selectedLines) {
+      const medId = item.medicineId || item.id;
+      const share = rawLineSum > 0 ? (returnQty * getEffectiveUnitPrice(item)) / rawLineSum : 0;
+      const refundAmount = Number((returnAmount * share).toFixed(2));
+      const itemDueAdjustment = Number((totalDueAdjustment * share).toFixed(2));
+      const itemCashRefund = Number((refundAmount - itemDueAdjustment).toFixed(2));
 
       returnRecords.push({
         id: `RET-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`,
@@ -187,10 +235,10 @@ export default function Returns({ transactions, medicines, customers, returns, o
         originalInvoiceId: selectedTransaction.id,
         customerId: selectedTransaction.customer?.id || null,
         customerName: selectedTransaction.customer?.name || 'Walk-in Customer',
-        medicineId: item.medicineId,
+        medicineId: medId,
         medicineName: item.name,
         batchNumber: item.batchNumber,
-        batchLabel: item.batchNo,
+        batchLabel: item.batchNo || (item.batchNumber ? `Batch ${item.batchNumber}` : '-'),
         returnQuantity: returnQty,
         reason: returnReason.trim() || '-',
         refundAmount,
@@ -204,29 +252,34 @@ export default function Returns({ transactions, medicines, customers, returns, o
 
     if (returnRecords.length === 0) return;
 
-    await onProcessReturn({
-      returns: returnRecords,
-      originalTransaction: selectedTransaction,
-      returnItems: returnRecords.map(r => ({
-        medicineId: r.medicineId,
-        batchNumber: r.batchNumber,
-        quantity: r.returnQuantity
-      }))
-    });
+    try {
+      await onProcessReturn({
+        returns: returnRecords,
+        originalTransaction: selectedTransaction,
+        returnItems: returnRecords.map(r => ({
+          medicineId: r.medicineId,
+          batchNumber: r.batchNumber,
+          quantity: r.returnQuantity
+        }))
+      });
 
-    const totalRefund = returnRecords.reduce((sum, r) => sum + r.refundAmount, 0);
-    const totalDueAdj = returnRecords.reduce((sum, r) => sum + (r.dueAdjustment || 0), 0);
-    const totalCashRef = returnRecords.reduce((sum, r) => sum + (r.cashRefund || 0), 0);
-    setSuccess(t.returns?.processSuccess || `Return processed successfully. Total refund: ৳${totalRefund.toFixed(2)} (Due: ৳${totalDueAdj.toFixed(2)}, Cash: ৳${totalCashRef.toFixed(2)})`);
-    setSelectedTransaction(null);
-    setReturnItems({});
-    setReturnReason('');
-    setSelectedCustomer(null);
+      const totalRefund = returnRecords.reduce((sum, r) => sum + r.refundAmount, 0);
+      const totalDueAdj = returnRecords.reduce((sum, r) => sum + (r.dueAdjustment || 0), 0);
+      const totalCashRef = returnRecords.reduce((sum, r) => sum + (r.cashRefund || 0), 0);
+      setSuccess(t.returns?.processSuccess || `Return processed successfully. Total refund: ৳${totalRefund.toFixed(2)} (Due: ৳${totalDueAdj.toFixed(2)}, Cash: ৳${totalCashRef.toFixed(2)})`);
+      setSelectedTransaction(null);
+      setReturnItems({});
+      setReturnReason('');
+      setSelectedCustomer(null);
+      setInvoiceSearch('');
+    } catch (err) {
+      setError(err?.message || 'Failed to process return.');
+    }
   };
   const getCustomerInvoices = () => {
-    if (!selectedCustomer) return [];
+    if (!liveCustomer) return [];
 
-    const historyEntries = (selectedCustomer.paymentHistory || [])
+    const historyEntries = (liveCustomer.paymentHistory || [])
       .filter(entry => entry.type === 'sale' && entry.invoiceNumber)
       .sort((a, b) => new Date(b.purchaseDate || b.createdAt) - new Date(a.purchaseDate || a.createdAt));
 
@@ -279,25 +332,51 @@ export default function Returns({ transactions, medicines, customers, returns, o
   return (
     <div className="page-container fade-in">
       <div className="glass-card" style={{ maxWidth: '900px', margin: '0 auto' }}>
-        <div className="modal-header">
+        <div className="modal-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px' }}>
           <h3>{t.returns?.title || 'Returns / Refunds'}</h3>
+          <button type="button" className="btn btn-secondary btn-sm" onClick={onBack}>
+            {t.common?.back || '← Back'}
+          </button>
         </div>
 
-        {!selectedCustomer && (
-          <div className="form-group">
-            <label className="form-label">{t.returns?.searchCustomer || 'Search Customer by Name or Mobile'}</label>
-            <div style={{ display: 'flex', gap: '10px' }}>
-              <input
-                type="text"
-                className="form-control"
-                placeholder={t.returns?.customerPlaceholder || 'Enter customer name or mobile number...'}
-                value={customerSearch}
-                onChange={(e) => handleCustomerSearchChange(e.target.value)}
-                onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); searchCustomer(); } }}
-              />
-              <button type="button" className="btn btn-primary" onClick={searchCustomer}>
-                {t.returns?.search || 'Search'}
-              </button>
+        {!selectedCustomer && !selectedTransaction && (
+          <div style={{ display: 'grid', gap: '14px' }}>
+            <div className="form-group" style={{ marginBottom: 0 }}>
+              <label className="form-label">{t.returns?.searchCustomer || 'Search Customer by Name or Mobile'}</label>
+              <div style={{ display: 'flex', gap: '10px' }}>
+                <input
+                  type="text"
+                  className="form-control"
+                  placeholder={t.returns?.customerPlaceholder || 'Enter customer name or mobile number...'}
+                  value={customerSearch}
+                  onChange={(e) => handleCustomerSearchChange(e.target.value)}
+                  onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); searchCustomer(); } }}
+                />
+                <button type="button" className="btn btn-primary" onClick={searchCustomer}>
+                  {t.returns?.search || 'Search'}
+                </button>
+              </div>
+            </div>
+
+            <div className="form-group" style={{ marginBottom: 0 }}>
+              <label className="form-label">{t.returns?.searchInvoice || 'Search by Invoice Number (Walk-in / Any Sale)'}</label>
+              <div style={{ display: 'flex', gap: '10px' }}>
+                <input
+                  type="text"
+                  className="form-control"
+                  placeholder={t.returns?.invoicePlaceholder || 'Enter invoice number (e.g. TX-1234)'}
+                  value={invoiceSearch}
+                  onChange={(e) => {
+                    setInvoiceSearch(e.target.value);
+                    setError('');
+                    setSuccess('');
+                  }}
+                  onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); searchByInvoice(); } }}
+                />
+                <button type="button" className="btn btn-secondary" onClick={searchByInvoice}>
+                  {t.returns?.search || 'Search'}
+                </button>
+              </div>
             </div>
           </div>
         )}
@@ -481,16 +560,15 @@ export default function Returns({ transactions, medicines, customers, returns, o
               </thead>
               <tbody>
                 {selectedTransaction.items.map(item => {
-                  const isExpired = getBatchExpiryStatus(item.medicineId, item.batchNumber);
                   const returnQty = returnItems[item.id] || 0;
                   const availableQty = getAvailableReturnQty(item);
-                  const refund = Number((returnQty * item.price).toFixed(2));
+                  const effectiveUnitPrice = getEffectiveUnitPrice(item);
+                  const refund = Number((returnQty * effectiveUnitPrice).toFixed(2));
 
                   return (
-                    <tr key={item.id} style={{ borderBottom: '1px solid var(--border)', background: isExpired ? 'var(--danger-light)' : 'transparent' }}>
+                    <tr key={item.id} style={{ borderBottom: '1px solid var(--border)' }}>
                       <td style={{ padding: '10px 8px' }}>
                         {item.name}
-                        {isExpired && <span className="badge badge-danger" style={{ marginLeft: '8px' }}>{t.inventory?.expired || 'Expired'}</span>}
                       </td>
                       <td style={{ padding: '10px 8px' }}>{item.batchNo || item.batchNumber}</td>
                       <td style={{ textAlign: 'center', padding: '10px 8px' }}>{item.quantity}</td>
@@ -505,9 +583,8 @@ export default function Returns({ transactions, medicines, customers, returns, o
                           style={{ width: '80px', textAlign: 'center' }}
                           value={returnQty}
                           onChange={(e) => handleReturnQtyChange(item.id, e.target.value)}
-                          disabled={isExpired || availableQty === 0}
+                          disabled={availableQty === 0}
                         />
-                        {isExpired && <div style={{ fontSize: '11px', color: 'var(--danger)', marginTop: '4px' }}>{t.returns?.cannotReturn || 'Cannot return'}</div>}
                       </td>
                       <td style={{ textAlign: 'center', padding: '10px 8px' }}>{availableQty}</td>
                       <td style={{ textAlign: 'right', padding: '10px 8px' }}>৳{Number(item.price || 0).toFixed(2)}</td>
@@ -526,7 +603,6 @@ export default function Returns({ transactions, medicines, customers, returns, o
                 onChange={(e) => setReturnReason(e.target.value)}
               >
                 <option value="">{t.returns?.selectReason || 'Select reason'}</option>
-                <option value="expired">{t.returns?.reasonExpired || 'Expired medicine'}</option>
                 <option value="wrong">{t.returns?.reasonWrong || 'Wrong medicine given'}</option>
                 <option value="damaged">{t.returns?.reasonDamaged || 'Damaged packaging'}</option>
                 <option value="changed_mind">{t.returns?.reasonChangedMind || 'Customer changed mind'}</option>
@@ -590,7 +666,7 @@ export default function Returns({ transactions, medicines, customers, returns, o
                       <td style={{ textAlign: 'right', padding: '8px' }}>৳{Number(record.dueAdjustment || 0).toFixed(2)}</td>
                       <td style={{ textAlign: 'right', padding: '8px' }}>৳{Number(record.cashRefund || 0).toFixed(2)}</td>
                       <td style={{ padding: '8px' }}>{record.processedBy || '-'}</td>
-                      <td style={{ padding: '8px', textTransform: 'capitalize' }}>{record.reason}</td>
+                      <td style={{ padding: '8px' }}>{formatReturnReason(record.reason, t)}</td>
                       <td style={{ padding: '8px', fontSize: '12px', color: 'var(--text-muted)' }}>
                         {new Date(record.returnDate).toLocaleDateString()}
                       </td>

@@ -22,7 +22,8 @@ service cloud.firestore {
 
     // One-time bootstrap marker to lock down initial Admin creation
     match /settings/bootstrap {
-      allow read: if isSignedIn();
+      allow get: if true;
+      allow list: if isSignedIn();
       allow create: if isSignedIn()
         && !exists(/databases/$(database)/documents/settings/bootstrap);
       allow update, delete: if false;
@@ -30,8 +31,8 @@ service cloud.firestore {
 
     // Shared settings such as shop_balance
     match /settings/{docId} {
-      allow read, create, update: if isActiveUser() && docId != 'bootstrap';
-      allow delete: if isAdmin() && docId != 'bootstrap';
+      allow read, create, update: if isActiveUser() && docId == 'shop_balance';
+      allow read, create, update, delete: if isAdmin() && docId != 'bootstrap';
     }
 
     // User roles & profiles
@@ -48,11 +49,10 @@ service cloud.firestore {
       allow update, delete: if isAdmin();
     }
 
-    // Inventory medicines
+    // Inventory medicines (Staff & Admin can add/update; only Admin can delete)
     match /medicines/{medId} {
-      allow read: if isActiveUser();
-      allow create, delete: if isAdmin();
-      allow update: if isActiveUser();
+      allow read, create, update: if isActiveUser();
+      allow delete: if isAdmin();
     }
 
     // POS transactions, customers, returns, companies, and history logs
@@ -96,11 +96,9 @@ service cloud.firestore {
       allow update, delete: if isAdmin();
     }
 
-    // Financial reports are readable only by Admins
+    // Financial reports are accessible and writable only by Admins
     match /financial_reports/{reportId} {
-      allow read: if isAdmin();
-      allow create, update: if isActiveUser();
-      allow delete: if isAdmin();
+      allow read, create, update, delete: if isAdmin();
     }
   }
 }

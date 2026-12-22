@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import PasswordInput from './PasswordInput.jsx';
 import { isFirebaseConfigured } from '../lib/firebase.js';
 import {
   createPharmacyUser,
@@ -6,10 +7,10 @@ import {
   updatePharmacyUser,
 } from '../lib/repositories/usersRepo.js';
 
-export default function UsersPanel({ currentUser, notify }) {
+export default function UsersPanel({ currentUser, notify, onBack, t }) {
   const [users, setUsers] = useState([]);
   const [name, setName] = useState('');
-  const [email, setEmail] = useState('');
+  const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [role, setRole] = useState('Staff');
   const [isCreating, setIsCreating] = useState(false);
@@ -24,19 +25,19 @@ export default function UsersPanel({ currentUser, notify }) {
     e.preventDefault();
     setFormError('');
 
-    if (!name.trim() || !email.trim() || password.length < 6) {
-      setFormError('Enter name, valid email, and a password of at least 6 characters.');
+    if (!name.trim() || !username.trim() || password.length < 6) {
+      setFormError('Enter full name, username, and a password of at least 6 characters.');
       return;
     }
 
     setIsCreating(true);
     try {
-      await createPharmacyUser({ name, email, password, role });
+      await createPharmacyUser({ name, username, password, role });
       setName('');
-      setEmail('');
+      setUsername('');
       setPassword('');
       setRole('Staff');
-      notify?.(`Account created for ${email.trim()} (${role}).`, 'success');
+      notify?.(`Account created for ${username.trim()} (${role}).`, 'success');
     } catch (err) {
       setFormError(err?.message || 'Failed to create user account.');
     } finally {
@@ -51,7 +52,7 @@ export default function UsersPanel({ currentUser, notify }) {
     }
     try {
       await updatePharmacyUser(user.uid, { active: user.active === false });
-      notify?.(`Updated status for ${user.name || user.email}.`, 'success');
+      notify?.(`Updated status for ${user.name || user.username}.`, 'success');
     } catch (err) {
       notify?.(err?.message || 'Failed to update user status.', 'error');
     }
@@ -64,7 +65,7 @@ export default function UsersPanel({ currentUser, notify }) {
     }
     try {
       await updatePharmacyUser(user.uid, { role: nextRole });
-      notify?.(`Updated role for ${user.name || user.email} to ${nextRole}.`, 'success');
+      notify?.(`Updated role for ${user.name || user.username} to ${nextRole}.`, 'success');
     } catch (err) {
       notify?.(err?.message || 'Failed to update role.', 'error');
     }
@@ -77,11 +78,14 @@ export default function UsersPanel({ currentUser, notify }) {
           <h2>Staff &amp; Admin Accounts</h2>
           <p className="subtitle">Create and manage login accounts for the counter PC and staff phones.</p>
         </div>
+        <button type="button" className="btn btn-secondary" onClick={onBack}>
+          {t?.common?.back || '← Back'}
+        </button>
       </div>
 
       {!isFirebaseConfigured && (
         <div className="glass-card" style={{ marginBottom: '20px', borderLeft: '4px solid var(--warning)' }}>
-          <strong>Local Preview Mode:</strong> Firebase is not configured in <code>.env</code> yet. Add your Firebase project keys from <code>.env.example</code> to create multi-device Staff accounts.
+          <strong>Local Mode:</strong> Accounts created here work on this browser immediately. Add your Firebase keys to <code>.env</code> to sync accounts across PC &amp; phones.
         </div>
       )}
 
@@ -103,25 +107,23 @@ export default function UsersPanel({ currentUser, notify }) {
             </div>
 
             <div className="form-group">
-              <label className="form-label" htmlFor="uEmail">Email Address</label>
+              <label className="form-label" htmlFor="uUsername">Username</label>
               <input
-                id="uEmail"
-                type="email"
+                id="uUsername"
+                type="text"
                 className="form-control"
-                placeholder="staff@pharmacy.com"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
+                placeholder="e.g. staff2"
+                value={username}
+                onChange={(e) => setUsername(e.target.value)}
                 required
               />
             </div>
 
             <div className="form-group">
               <label className="form-label" htmlFor="uPass">Password (min 6 chars)</label>
-              <input
+              <PasswordInput
                 id="uPass"
-                type="password"
                 minLength={6}
-                className="form-control"
                 placeholder="••••••"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
@@ -149,7 +151,7 @@ export default function UsersPanel({ currentUser, notify }) {
             </div>
           )}
 
-          <button type="submit" className="btn btn-primary" disabled={isCreating || !isFirebaseConfigured}>
+          <button type="submit" className="btn btn-primary" disabled={isCreating}>
             {isCreating ? 'Creating...' : '+ Create User Account'}
           </button>
         </form>
@@ -161,7 +163,7 @@ export default function UsersPanel({ currentUser, notify }) {
             <thead>
               <tr>
                 <th>Name</th>
-                <th>Email</th>
+                <th>Username</th>
                 <th>Role</th>
                 <th>Status</th>
                 <th>Actions</th>
@@ -177,7 +179,7 @@ export default function UsersPanel({ currentUser, notify }) {
                       <strong>{u.name || '-'}</strong>
                       {isSelf && <span className="cell-badge badge-info" style={{ marginLeft: '8px' }}>You</span>}
                     </td>
-                    <td>{u.email}</td>
+                    <td><code>{u.username || u.email}</code></td>
                     <td>
                       <select
                         className="form-control"
@@ -211,7 +213,7 @@ export default function UsersPanel({ currentUser, notify }) {
               {users.length === 0 && (
                 <tr>
                   <td colSpan={5} className="empty-table-cell">
-                    No cloud user accounts loaded yet.
+                    No user accounts found.
                   </td>
                 </tr>
               )}

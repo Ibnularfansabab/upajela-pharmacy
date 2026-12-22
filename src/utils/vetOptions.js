@@ -41,3 +41,20 @@ export const ANIMAL_TYPES = [
   'Bird',
   'Other',
 ];
+
+export const DEFAULT_PHARMA_COMPANIES = [
+  'ACI Animal Health',
+  'Renata Animal Health',
+  'Square Pharmaceuticals',
+  'Incepta Pharmaceuticals',
+  'Eskayef (SK+F)',
+  'Opsonin Pharma',
+  'Beximco Pharma',
+  'Acme Laboratories',
+  'Navana Pharmaceuticals',
+  'Popular Pharmaceuticals',
+  'Aristopharma',
+  'Techno Drugs',
+  'Elanco',
+  'Zoetis',
+];

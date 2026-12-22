@@ -59,7 +59,6 @@ export const generateInventoryHistoryFromMedicines = (medicines = [], currentUse
       purchaseCost,
       sellingPrice,
       totalAmount,
-      expiryDate: medicine.expiryDate || '-',
       shelfLocation: medicine.location || '-',
       addedBy: currentUserRole,
       action: 'Stock In',
@@ -125,8 +124,12 @@ export const syncHistoryWithPanelData = (medicines = [], companies = [], current
   const inventoryRecords = generateInventoryHistoryFromMedicines(medicines, currentUserRole);
   const companyRecords = generateCompanyHistoryFromCompanies(companies, currentUserRole);
 
-  inventoryRecords.forEach(entry => insertInventoryHistory(entry).catch(console.error));
-  companyRecords.forEach(entry => insertCompanyHistory(entry).catch(console.error));
+  if (loadInventoryHistory().length === 0) {
+    inventoryRecords.forEach(entry => insertInventoryHistory(entry).catch(console.error));
+  }
+  if (loadCompanyHistory().length === 0) {
+    companyRecords.forEach(entry => insertCompanyHistory(entry).catch(console.error));
+  }
 
   return {
     inventoryRecords,

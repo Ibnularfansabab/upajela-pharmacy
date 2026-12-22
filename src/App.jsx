@@ -16,11 +16,20 @@ import { formatDateOnly } from './utils/dateUtils';
 import { generateDailyReport } from './utils/financialReports';
 import { rebuildCustomerHistoryTimeline, summarizeCustomerBalances } from './utils/customerHistory';
 import { rebuildCompanyTransactionTimeline, summarizeCompanyBalances } from './utils/companyHistory';
-import { formatBatchLabel, normalizeMedicineRecord, getMedicineTotalStock } from './utils/inventoryBatchUtils';
+import {
+  addOrMergeBatchByExpiry,
+  formatBatchLabel,
+  normalizeMedicineRecord,
+  getMedicineTotalStock,
+  findDuplicateMedicine,
+  deductExpiredBatchStock,
+  normalizeExpiryDateString,
+} from './utils/inventoryBatchUtils';
 import { useToast } from './utils/toast';
 import {
   subscribeMedicines,
   upsertMedicine,
+  upsertMany as upsertMedicines,
   deleteMedicine,
 } from './lib/repositories/medicinesRepo.js';
 import { subscribeTransactions } from './lib/repositories/transactionsRepo.js';
@@ -48,6 +57,7 @@ import {
   subscribeAuthSession,
 } from './lib/repositories/usersRepo.js';
 import { isFirebaseConfigured } from './lib/firebase.js';
+import { pushDemoData, seedLocalDemoDataIfEmpty } from './utils/demoSeedData.js';
 import { addInventoryHistoryRecord, addCompanyHistoryRecord } from './utils/historyUtils';
 import { addMedicineHistoryRecord } from './utils/medicineHistoryUtils';
 import './App.css';
@@ -73,7 +83,16 @@ const enrichSaleHistoryEntries = (customer, transactionIndex) => {
         const tx = entry.invoiceNumber ? transactionIndex.get(entry.invoiceNumber) : null;
         if (tx) {
           const products = Array.isArray(tx.items)
-            ? tx.items.map((item) => ({ name: item.name, quantity: item.quantity, price: item.price }))
+            ? tx.items.map((item) => ({
+                id: item.id,
+                medicineId: item.medicineId,
+                name: item.name,
+                batchNumber: item.batchNumber,
+                batchNo: item.batchNo,
+                quantity: item.quantity,
+                price: item.price,
+                cost: item.cost,
+              }))
             : [];
           const totalAmount = Number(tx.total || 0);
           const cashReceived = Number(tx.cashReceived || 0);
@@ -104,7 +123,16 @@ const enrichSaleHistoryEntries = (customer, transactionIndex) => {
         const tx = entry.invoiceNumber ? transactionIndex.get(entry.invoiceNumber) : null;
         if (tx) {
           const products = Array.isArray(tx.items)
-            ? tx.items.map((item) => ({ name: item.name, quantity: item.quantity, price: item.price }))
+            ? tx.items.map((item) => ({
+                id: item.id,
+                medicineId: item.medicineId,
+                name: item.name,
+                batchNumber: item.batchNumber,
+                batchNo: item.batchNo,
+                quantity: item.quantity,
+                price: item.price,
+                cost: item.cost,
+              }))
             : [];
           const totalAmount = Number(tx.total || 0);
           const cashReceived = Number(tx.cashReceived || 0);
@@ -159,6 +187,7 @@ const normalizeCompany = (company) => {
   const totalPurchaseAmount = Number(hasHistory ? historySummary.totalPurchaseAmount : (source.totalPurchaseAmount ?? 0));
   const amountPaid = Number(hasHistory ? historySummary.amountPaid : (source.amountPaid ?? 0));
   const dueAmount = Number(hasHistory ? historySummary.dueAmount : (source.dueAmount ?? (totalPurchaseAmount - amountPaid)));
+  const returnCredit = Number(hasHistory ? historySummary.returnCredit : (source.returnCredit ?? 0));
 
   return {
     ...source,
@@ -167,12 +196,17 @@ const normalizeCompany = (company) => {
     totalPurchaseAmount,
     amountPaid,
     dueAmount,
+    returnCredit,
+    replacementRequests: Array.isArray(source.replacementRequests) ? source.replacementRequests : [],
     transactionHistory: historySummary.transactionHistory,
   };
 };
 
 const withTime = (value) => {
   const day = (value || '').slice(0, 10) || formatDateOnly();
+  if (day === formatDateOnly()) {
+    return new Date().toISOString();
+  }
   const time = new Date().toTimeString().slice(0, 8);
   return new Date(`${day}T${time}`).toISOString();
 };
@@ -209,7 +243,6 @@ const applyMedicineSale = (medicine, saleLines, role) => {
 
     const purchaseCost = Number(targetBatch.purchaseCost || normalizedMedicine.cost || 0);
     const sellingPrice = Number(targetBatch.sellingPrice || normalizedMedicine.price || 0);
-    const expiryDate = targetBatch.expiryDate || normalizedMedicine.expiryDate;
     const shelfLocation = targetBatch.location || normalizedMedicine.location;
 
     logs.push({
@@ -227,7 +260,6 @@ const applyMedicineSale = (medicine, saleLines, role) => {
         purchaseCost,
         sellingPrice,
         totalAmount: Number((purchaseCost * requestedQty).toFixed(2)),
-        expiryDate,
         shelfLocation,
         addedBy: role,
         action: 'Sold',
@@ -250,7 +282,6 @@ const applyMedicineSale = (medicine, saleLines, role) => {
           purchaseCost,
           sellingPrice,
           totalAmount: 0,
-          expiryDate,
           shelfLocation,
           addedBy: role,
           action: 'Status Changed',
@@ -274,7 +305,6 @@ const applyMedicineSale = (medicine, saleLines, role) => {
           purchaseCost,
           sellingPrice,
           totalAmount: 0,
-          expiryDate,
           shelfLocation,
           addedBy: role,
           action: 'Status Changed',
@@ -297,7 +327,6 @@ const applyMedicineSale = (medicine, saleLines, role) => {
         currentStock: currentBatchStock,
         purchaseCost,
         sellingPrice,
-        expiryDate,
         shelfLocation,
         batchNo: batchLabel,
         batchNumber,
@@ -321,7 +350,6 @@ const applyMedicineSale = (medicine, saleLines, role) => {
           currentStock: currentBatchStock,
           purchaseCost,
           sellingPrice,
-          expiryDate,
           shelfLocation,
           batchNo: batchLabel,
           batchNumber,
@@ -353,7 +381,6 @@ const applyMedicineSale = (medicine, saleLines, role) => {
         currentStock: nextMedicine.stock,
         purchaseCost: Number(nextMedicine.cost || 0),
         sellingPrice: Number(nextMedicine.price || 0),
-        expiryDate: nextMedicine.expiryDate,
         shelfLocation: nextMedicine.location,
         batchNo: '-',
         supplier: '-',
@@ -453,6 +480,18 @@ function App() {
     }
   };
 
+  const navigateTab = (tab) => {
+    if (activeTab === 'reports' && tab !== 'reports') {
+      lockFinance();
+    }
+    setActiveTab(tab);
+    if (tab === 'inventory') {
+      setInventoryFilter('All');
+    }
+  };
+
+  const goToDashboard = () => navigateTab('dashboard');
+
   const { toast, hide: hideToast, notify } = useToast();
 
   const [medicines, setMedicines] = useState([]);
@@ -491,6 +530,10 @@ function App() {
       return undefined;
     }
 
+    if (!isFirebaseConfigured) {
+      seedLocalDemoDataIfEmpty();
+    }
+
     const unsubs = [
       subscribeMedicines((meds) => setMedicines(meds.map(normalizeMedicineRecord))),
       subscribeTransactions((txs) => setTransactions(txs)),
@@ -522,7 +565,9 @@ function App() {
   }, [currentRole, activeTab]);
 
   // Authentication Handlers
-  const handleLocalLogin = (role) => {
+  const handleLocalLogin = (session) => {
+    const role = session?.role === 'Admin' ? 'Admin' : 'Staff';
+    setCurrentUser(session);
     setLocalRole(role);
     setLocalLoggedIn(true);
     localStorage.setItem('shabab_role', role);
@@ -542,11 +587,30 @@ function App() {
   // Inventory Management handlers
   const handleAddMedicine = async (newMed) => {
     try {
+      const duplicate = findDuplicateMedicine(medicines, newMed?.name, newMed?.companyName);
+      if (duplicate) {
+        const incomingExpiry = normalizeExpiryDateString(newMed?.batches?.[0]?.expiryDate ?? newMed?.expiryDate);
+        const sourceBatch = newMed?.batches?.[0] || {};
+        const { medicine: updated } = addOrMergeBatchByExpiry(duplicate, {
+          quantity: sourceBatch.quantity ?? newMed.stock ?? 0,
+          purchaseCost: sourceBatch.purchaseCost ?? newMed.cost ?? 0,
+          sellingPrice: sourceBatch.sellingPrice ?? newMed.price ?? 0,
+          location: sourceBatch.location ?? newMed.location ?? '',
+          expiryDate: incomingExpiry,
+          stockInDate: sourceBatch.stockInDate || new Date().toISOString(),
+          purchaseDate: sourceBatch.purchaseDate || new Date().toISOString(),
+          notes: sourceBatch.notes || newMed.description || '',
+        });
+        await upsertMedicine(updated);
+        return updated;
+      }
       const normalized = normalizeMedicineRecord(newMed);
       await upsertMedicine(normalized);
+      return normalized;
     } catch (error) {
       console.error('Failed to add medicine:', error);
       notify(error?.message || 'Failed to add medicine. Please try again.', 'error');
+      throw error;
     }
   };
 
@@ -557,6 +621,7 @@ function App() {
     } catch (error) {
       console.error('Failed to update medicine:', error);
       notify(error?.message || 'Failed to update medicine. Please try again.', 'error');
+      throw error;
     }
   };
 
@@ -594,11 +659,64 @@ function App() {
     }
   };
 
+  const seedCustomerOpeningDueIfNeeded = (customer) => {
+    const history = Array.isArray(customer?.paymentHistory) ? [...customer.paymentHistory] : [];
+    const due = Number(customer?.dueAmount ?? customer?.totalDue ?? 0);
+    if (history.length === 0 && due > 0) {
+      const createdAt = customer?.createdAt || new Date(0).toISOString();
+      history.push({
+        id: `opening-due-${customer?.id || Date.now()}`,
+        type: 'opening_due',
+        createdAt,
+        purchaseDate: createdAt,
+        totalPurchaseAmount: Number(customer?.totalPurchaseAmount || due),
+        cashPaid: 0,
+        dueCreated: due,
+        notes: 'Opening Balance',
+      });
+    }
+    return history;
+  };
+
+  const seedCompanyOpeningDueIfNeeded = (company) => {
+    const history = Array.isArray(company?.transactionHistory) ? [...company.transactionHistory] : [];
+    const due = Number(company?.dueAmount || 0);
+    if (history.length === 0 && due > 0) {
+      const createdAt = company?.createdAt || new Date(0).toISOString();
+      history.push({
+        id: `opening-due-${company?.id || Date.now()}`,
+        type: 'purchase',
+        createdAt,
+        date: createdAt.slice(0, 10),
+        products: [{ name: 'Opening Balance', quantity: 1 }],
+        totalAmount: Number(company?.totalPurchaseAmount || due),
+        amountPaid: Number(company?.amountPaid || 0),
+        dueAmount: due,
+      });
+    }
+    return history;
+  };
+
   const handleAddCustomer = async (newCustomer) => {
     try {
+      const createdAt = newCustomer.createdAt || new Date().toISOString();
+      const initialDue = Number(newCustomer.dueAmount ?? newCustomer.totalDue ?? 0);
+      const seededHistory = Array.isArray(newCustomer.paymentHistory) && newCustomer.paymentHistory.length > 0
+        ? newCustomer.paymentHistory
+        : (initialDue > 0 ? [{
+            id: `opening-due-${newCustomer.id || Date.now()}`,
+            type: 'opening_due',
+            createdAt,
+            purchaseDate: createdAt,
+            totalPurchaseAmount: initialDue,
+            cashPaid: 0,
+            dueCreated: initialDue,
+            notes: 'Opening Balance',
+          }] : []);
       const normalizedCustomer = normalizeCustomer({
         ...newCustomer,
-        createdAt: newCustomer.createdAt || new Date().toISOString(),
+        createdAt,
+        paymentHistory: seededHistory,
       });
       await upsertCustomer(normalizedCustomer);
     } catch (error) {
@@ -626,16 +744,19 @@ function App() {
     }
   };
 
-  const handleReceivePayment = async (customerId, amount, paymentDate, paymentDelta = 0) => {
+  const handleReceivePayment = async (customerId, amount, paymentDate) => {
     try {
       await commitCustomerPaymentAtomic({
         customerId,
-        shopBalanceDelta: Number(paymentDelta || 0),
         applyPayment: (customer) => {
           const normalizedCustomer = normalizeCustomer(customer);
-          const paymentAmount = Number(amount || 0);
+          const requestedPayment = Math.max(0, Number(amount || 0));
           const paymentDateValue = paymentDate || new Date().toISOString();
           const previousDue = Number(normalizedCustomer.dueAmount || 0);
+          const paymentAmount = previousDue > 0 ? Math.min(requestedPayment, previousDue) : 0;
+          if (paymentAmount <= 0) {
+            throw new Error('Customer has no remaining due or payment amount is invalid.');
+          }
           const nextDueAmount = Number(Math.max(0, previousDue - paymentAmount).toFixed(2));
 
           const nextEntries = [
@@ -651,13 +772,13 @@ function App() {
             },
           ];
 
-          const nextHistory = [...(normalizedCustomer.paymentHistory || [])];
+          const nextHistory = seedCustomerOpeningDueIfNeeded(normalizedCustomer);
           const openEntryIndex = nextHistory.slice().reverse().findIndex((entry) => entry.type === 'sale' && Number(entry.remainingDue || 0) > 0);
           const targetIndex = openEntryIndex >= 0 ? nextHistory.length - 1 - openEntryIndex : -1;
           const affectedInvoice = targetIndex >= 0 ? nextHistory[targetIndex].invoiceNumber : null;
           const targetPreviousDue = targetIndex >= 0
             ? Number(nextHistory[targetIndex].remainingDue ?? nextHistory[targetIndex].totalOutstandingDue ?? normalizedCustomer.dueAmount ?? 0)
-            : Number(normalizedCustomer.dueAmount || 0);
+            : previousDue;
 
           nextHistory.push({
             id: `pay-${Date.now()}-${Math.random().toString(16).slice(2)}`,
@@ -673,12 +794,16 @@ function App() {
           const rebuiltSummary = summarizeCustomerBalances(nextHistory);
 
           return {
-            ...normalizedCustomer,
-            cashPaid: Number((normalizedCustomer.cashPaid + paymentAmount).toFixed(2)),
-            dueAmount: rebuiltSummary.dueAmount,
-            totalDue: rebuiltSummary.totalDue,
-            dueEntries: nextEntries,
-            paymentHistory: rebuiltSummary.paymentHistory,
+            shopBalanceDelta: paymentAmount,
+            updatedCustomer: {
+              ...normalizedCustomer,
+              totalPurchaseAmount: rebuiltSummary.totalPurchaseAmount,
+              cashPaid: rebuiltSummary.cashPaid,
+              dueAmount: rebuiltSummary.dueAmount,
+              totalDue: rebuiltSummary.totalDue,
+              dueEntries: nextEntries,
+              paymentHistory: rebuiltSummary.paymentHistory,
+            },
           };
         },
       });
@@ -690,7 +815,8 @@ function App() {
 
   const handleProcessReturn = async ({ returns: returnRecords, originalTransaction, returnItems }) => {
     try {
-      const totalRefund = returnRecords.reduce((sum, r) => sum + r.refundAmount, 0);
+      const totalRefund = Number(returnRecords.reduce((sum, r) => sum + Number(r.refundAmount || 0), 0).toFixed(2));
+      const isDueOrPartial = originalTransaction?.paymentType === 'due' || originalTransaction?.paymentType === 'partial';
 
       const { updatedMedicines, updatedCustomers } = await commitReturnAtomic({
         returnRecords,
@@ -698,28 +824,45 @@ function App() {
         returnItems,
         applyMedicineReturn: (medicine, medReturnItems) => {
           const normalized = normalizeMedicineRecord(medicine);
-          const updatedBatches = normalized.batches.map((batch) => {
-            const returnItem = medReturnItems.find((r) => r.batchNumber === batch.batchNumber);
-            if (!returnItem) return batch;
-            return {
-              ...batch,
-              quantity: Number(batch.quantity || 0) + returnItem.quantity,
-            };
-          });
+          const runningBatches = normalized.batches.map((b) => ({ ...b }));
+          for (const r of medReturnItems) {
+            const targetBatchNo = Number(r.batchNumber || 0);
+            const idx = runningBatches.findIndex((b) => Number(b.batchNumber || 0) === targetBatchNo);
+            if (idx >= 0) {
+              runningBatches[idx] = {
+                ...runningBatches[idx],
+                quantity: Number(runningBatches[idx].quantity || 0) + Number(r.quantity || 0),
+              };
+            } else {
+              const fallbackNo = targetBatchNo || (runningBatches.length + 1);
+              runningBatches.push({
+                id: `batch-${fallbackNo}`,
+                batchNumber: fallbackNo,
+                batchLabel: formatBatchLabel(fallbackNo),
+                quantity: Number(r.quantity || 0),
+                purchaseCost: Number(normalized.cost || 0),
+                sellingPrice: Number(normalized.price || 0),
+                location: normalized.location || '',
+                stockInDate: new Date().toISOString(),
+                purchaseDate: new Date().toISOString(),
+                notes: 'Restored via Return',
+              });
+            }
+          }
           return normalizeMedicineRecord({
             ...normalized,
-            batches: updatedBatches,
-            stock: getMedicineTotalStock({ batches: updatedBatches }),
+            batches: runningBatches,
+            stock: getMedicineTotalStock({ batches: runningBatches }),
           });
         },
         applyCustomerReturn: (customer) => {
           const normalized = normalizeCustomer(customer);
-          const previousDue = Number(normalized.dueAmount || 0);
-          const dueAdjustment = Math.min(previousDue, totalRefund);
-          const newDue = Math.max(0, previousDue - totalRefund);
+          const previousDue = isDueOrPartial ? Number(normalized.dueAmount || 0) : 0;
+          const dueAdjustment = isDueOrPartial ? Number(Math.min(previousDue, totalRefund).toFixed(2)) : 0;
+          const newDue = isDueOrPartial ? Number(Math.max(0, previousDue - dueAdjustment).toFixed(2)) : Number(normalized.dueAmount || 0);
           const cashRefund = Number((totalRefund - dueAdjustment).toFixed(2));
 
-          const nextHistory = [...(normalized.paymentHistory || [])];
+          const nextHistory = seedCustomerOpeningDueIfNeeded(normalized);
           nextHistory.push({
             id: `return-${Date.now()}-${Math.random().toString(16).slice(2)}`,
             type: 'return',
@@ -727,7 +870,9 @@ function App() {
             purchaseDate: new Date().toISOString(),
             invoiceNumber: originalTransaction.id,
             products: returnItems.map((r) => {
-              const originalItem = originalTransaction.items.find((i) => i.medicineId === r.medicineId && i.batchNumber === r.batchNumber);
+              const originalItem = originalTransaction.items.find(
+                (i) => (i.medicineId || i.id) === r.medicineId && Number(i.batchNumber || 0) === Number(r.batchNumber || 0)
+              );
               return {
                 medicineId: r.medicineId,
                 name: originalItem?.name || '',
@@ -737,6 +882,8 @@ function App() {
               };
             }),
             totalPurchaseAmount: totalRefund,
+            dueAdjustment,
+            cashRefund,
             cashPaid: cashRefund,
             dueCreated: 0,
             totalOutstandingDue: newDue,
@@ -747,9 +894,10 @@ function App() {
             shopBalanceDelta: cashRefund > 0 ? -cashRefund : 0,
             updatedCustomer: {
               ...normalized,
-              totalPurchaseAmount: Number((normalized.totalPurchaseAmount - totalRefund).toFixed(2)),
-              dueAmount: newDue,
-              totalDue: newDue,
+              totalPurchaseAmount: rebuilt.totalPurchaseAmount,
+              cashPaid: rebuilt.cashPaid,
+              dueAmount: rebuilt.dueAmount,
+              totalDue: rebuilt.totalDue,
               paymentHistory: rebuilt.paymentHistory,
             },
           };
@@ -757,26 +905,29 @@ function App() {
       });
 
       const role = currentRoleRef.current || 'Staff';
+      const runningStockMap = new Map(
+        medicines.map((m) => [m.id, getMedicineTotalStock({ batches: m.batches })])
+      );
       returnRecords.forEach((record) => {
         const medicine = medicines.find((m) => m.id === record.medicineId);
-        const previousStock = medicine ? getMedicineTotalStock({ batches: medicine.batches }) : 0;
-        const newStock = previousStock + Number(record.returnQuantity);
+        const previousStock = runningStockMap.get(record.medicineId) ?? 0;
+        const newStock = previousStock + Number(record.returnQuantity || 0);
+        runningStockMap.set(record.medicineId, newStock);
 
         addInventoryHistoryRecord({
           medicineName: record.medicineName,
-          companyName: '-',
-          category: '-',
-          animalType: '-',
+          companyName: medicine?.companyName || '-',
+          category: medicine?.category || '-',
+          animalType: medicine?.animalType || '-',
           batchNo: record.batchLabel,
           batchLabel: record.batchLabel,
           previousStock,
           addedQuantity: record.returnQuantity,
           newTotalStock: newStock,
-          purchaseCost: 0,
-          sellingPrice: record.refundAmount / record.returnQuantity,
+          purchaseCost: Number(medicine?.cost || 0),
+          sellingPrice: Number(record.refundAmount || 0) / Math.max(1, Number(record.returnQuantity || 1)),
           totalAmount: record.refundAmount,
-          expiryDate: '-',
-          shelfLocation: '-',
+          shelfLocation: medicine?.location || '-',
           addedBy: role,
           action: 'Return',
         }, role);
@@ -784,19 +935,18 @@ function App() {
         addMedicineHistoryRecord({
           medicineId: record.medicineId,
           medicineName: record.medicineName,
-          genericName: '-',
-          category: '-',
-          animalType: '-',
+          genericName: medicine?.genericName || '-',
+          category: medicine?.category || '-',
+          animalType: medicine?.animalType || '-',
           action: 'Returned',
           previousStock,
           addedQuantity: record.returnQuantity,
           currentStock: newStock,
-          purchaseCost: 0,
-          sellingPrice: record.refundAmount / record.returnQuantity,
-          expiryDate: '-',
-          shelfLocation: '-',
+          purchaseCost: Number(medicine?.cost || 0),
+          sellingPrice: Number(record.refundAmount || 0) / Math.max(1, Number(record.returnQuantity || 1)),
+          shelfLocation: medicine?.location || '-',
           batchNo: record.batchLabel,
-          supplier: '-',
+          supplier: medicine?.companyName || '-',
           notes: `Returned: ${record.reason}`,
         }, role);
       });
@@ -827,41 +977,57 @@ function App() {
           Array.isArray(newCompany.transactionHistory) ? newCompany.transactionHistory : []
         ),
       });
-      await upsertCompany(normalizedCompany);
+      const initialPaid = Number(normalizedCompany.amountPaid || 0);
+      await commitCompanyUpdateAtomic(
+        normalizedCompany.id,
+        () => ({
+          company: normalizedCompany,
+          shopBalanceDelta: initialPaid > 0 ? -initialPaid : 0,
+        }),
+        normalizedCompany
+      );
 
-      const role = currentRoleRef.current || 'Staff';
-      addCompanyHistoryRecord({
-        companyName: normalizedCompany.name,
-        medicineNames: '-',
-        quantity: 0,
-        totalAmount: 0,
-        amountPaid: 0,
-        remainingPayable: 0,
-        paymentStatus: 'Paid',
-        addedBy: role,
-      }, role);
+      if (normalizedCompany.totalPurchaseAmount > 0 || initialPaid > 0) {
+        const role = currentRoleRef.current || 'Staff';
+        const firstPurchase = normalizedCompany.transactionHistory.find((tx) => tx.type === 'purchase');
+        const medicineNames = Array.isArray(firstPurchase?.products)
+          ? firstPurchase.products.map((p) => p.name).join(', ')
+          : '-';
+        const quantity = Array.isArray(firstPurchase?.products)
+          ? firstPurchase.products.reduce((sum, p) => sum + (Number(p.quantity) || 0), 0)
+          : 0;
+        addCompanyHistoryRecord({
+          companyName: normalizedCompany.name,
+          medicineNames,
+          quantity,
+          totalAmount: normalizedCompany.totalPurchaseAmount,
+          amountPaid: initialPaid,
+          remainingPayable: normalizedCompany.dueAmount,
+          paymentStatus: normalizedCompany.dueAmount <= 0 ? 'Paid' : initialPaid > 0 ? 'Partial' : 'Due',
+          addedBy: role,
+        }, role);
+      }
     } catch (error) {
       console.error('Failed to add company:', error);
       notify(error?.message || 'Failed to add company. Please try again.', 'error');
     }
   };
 
-  const handleUpdateCompany = async (updatedCompany) => {
+  const handleUpdateCompany = async (updatedCompany, previousName = '') => {
     try {
       const normalizedCompany = normalizeCompany(updatedCompany);
       await upsertCompany(normalizedCompany);
 
-      const role = currentRoleRef.current || 'Staff';
-      addCompanyHistoryRecord({
-        companyName: normalizedCompany.name,
-        medicineNames: '-',
-        quantity: 0,
-        totalAmount: 0,
-        amountPaid: 0,
-        remainingPayable: 0,
-        paymentStatus: 'Paid',
-        addedBy: role,
-      }, role);
+      const oldKey = String(previousName || '').trim().toLowerCase();
+      const newName = String(normalizedCompany.name || '').trim();
+      if (oldKey && newName && oldKey !== newName.toLowerCase()) {
+        const medsToRename = medicines
+          .filter((m) => String(m?.companyName || '').trim().toLowerCase() === oldKey)
+          .map((m) => ({ ...m, companyName: newName }));
+        if (medsToRename.length > 0) {
+          await upsertMedicines(medsToRename);
+        }
+      }
     } catch (error) {
       console.error('Failed to update company:', error);
       notify(error?.message || 'Failed to update company. Please try again.', 'error');
@@ -880,12 +1046,19 @@ function App() {
   const handleAddCompanyPurchase = async (companyId, summary) => {
     try {
       const totalAmount = Number(summary?.totalAmount || 0);
-      const amountPaid = Number(summary?.amountPaid || 0);
-      const purchaseDate = summary?.purchaseDate || new Date().toISOString();
+      const amountPaid = Math.max(0, Number(summary?.amountPaid || 0));
+      const purchaseDate = summary?.purchaseDate || formatDateOnly();
       let purchaseTx = null;
+      let appliedCredit = 0;
 
       const newCompanyState = await commitCompanyUpdateAtomic(companyId, (company) => {
         const normalizedCompany = normalizeCompany(company);
+        const baseHistory = seedCompanyOpeningDueIfNeeded(normalizedCompany);
+        const availableCredit = Number(normalizedCompany.returnCredit || 0);
+        const remainderAfterCash = Number(Math.max(0, totalAmount - amountPaid).toFixed(2));
+        appliedCredit = Number(Math.min(availableCredit, remainderAfterCash).toFixed(2));
+        const dueAmount = Number(Math.max(0, remainderAfterCash - appliedCredit).toFixed(2));
+
         purchaseTx = {
           id: `ctx-${Date.now()}-${Math.random().toString(16).slice(2)}`,
           type: 'purchase',
@@ -893,20 +1066,26 @@ function App() {
           date: purchaseDate,
           products: Array.isArray(summary?.products) ? summary.products : [],
           totalAmount,
+          creditUsed: appliedCredit,
           amountPaid,
-          dueAmount: Number((totalAmount - amountPaid).toFixed(2)),
+          dueAmount,
           dueDate: summary?.dueDate || null,
-          paymentDate: amountPaid >= totalAmount ? purchaseDate : null,
-          totalOutstandingDue: Number((normalizedCompany.dueAmount + Math.max(0, totalAmount - amountPaid)).toFixed(2)),
+          paymentDate: dueAmount <= 0 ? purchaseDate : null,
+          note: appliedCredit > 0 ? `Used ৳${appliedCredit.toFixed(2)} expired return credit` : '',
+          totalOutstandingDue: Number((normalizedCompany.dueAmount + dueAmount).toFixed(2)),
         };
 
-        const rebuilt = summarizeCompanyBalances([...(normalizedCompany.transactionHistory || []), purchaseTx]);
+        const rebuilt = summarizeCompanyBalances([...baseHistory, purchaseTx]);
         return {
-          ...normalizedCompany,
-          totalPurchaseAmount: rebuilt.totalPurchaseAmount,
-          amountPaid: rebuilt.amountPaid,
-          dueAmount: rebuilt.dueAmount,
-          transactionHistory: rebuilt.transactionHistory,
+          shopBalanceDelta: amountPaid > 0 ? -amountPaid : 0,
+          company: {
+            ...normalizedCompany,
+            totalPurchaseAmount: rebuilt.totalPurchaseAmount,
+            amountPaid: rebuilt.amountPaid,
+            dueAmount: rebuilt.dueAmount,
+            returnCredit: rebuilt.returnCredit,
+            transactionHistory: rebuilt.transactionHistory,
+          },
         };
       });
 
@@ -923,9 +1102,9 @@ function App() {
         medicineNames,
         quantity,
         totalAmount,
-        amountPaid,
-        remainingPayable: Number((totalAmount - amountPaid).toFixed(2)),
-        paymentStatus: amountPaid >= totalAmount ? 'Paid' : 'Due',
+        amountPaid: Number((amountPaid + appliedCredit).toFixed(2)),
+        remainingPayable: Number(purchaseTx?.dueAmount ?? 0),
+        paymentStatus: (purchaseTx?.dueAmount ?? 0) <= 0 ? 'Paid' : 'Due',
         addedBy: role,
       }, role);
 
@@ -942,34 +1121,141 @@ function App() {
     }
   };
 
-  const handleRecordCompanyPayment = async (companyId, amount, paymentDate) => {
+  const handleInventoryCompanyPurchase = async ({ companyName, medicineName, quantity, unitCost, purchaseDate }) => {
+    const cleanName = String(companyName || '').trim();
+    if (!cleanName || cleanName === '-') return;
+
     try {
-      const paymentAmount = Number(amount || 0);
-      const paymentDateValue = paymentDate || new Date().toISOString();
+      const existingCompany = companies.find(
+        (c) => String(c?.name || '').trim().toLowerCase() === cleanName.toLowerCase()
+      );
+      const companyId = existingCompany?.id || `COMP-${Date.now().toString().slice(-4)}-${Math.floor(10 + Math.random() * 90)}`;
+      const qty = Math.max(0, Number(quantity || 0));
+      const cost = Math.max(0, Number(unitCost || 0));
+      const totalAmount = Number((qty * cost).toFixed(2));
+      if (qty <= 0 || totalAmount <= 0) return;
+
+      const dateStr = purchaseDate || formatDateOnly();
+      let purchaseTx = null;
+      let appliedCredit = 0;
+
+      const baseCompany = {
+        id: companyId,
+        name: cleanName,
+        contact: '',
+        address: '',
+        totalPurchaseAmount: 0,
+        amountPaid: 0,
+        dueAmount: 0,
+        returnCredit: 0,
+        transactionHistory: [],
+      };
+
+      const newCompanyState = await commitCompanyUpdateAtomic(
+        companyId,
+        (company) => {
+          const normalizedCompany = normalizeCompany(company);
+          const baseHistory = seedCompanyOpeningDueIfNeeded(normalizedCompany);
+          const availableCredit = Number(normalizedCompany.returnCredit || 0);
+          appliedCredit = Number(Math.min(availableCredit, totalAmount).toFixed(2));
+          const dueAmount = Number(Math.max(0, totalAmount - appliedCredit).toFixed(2));
+
+          purchaseTx = {
+            id: `ctx-${Date.now()}-${Math.random().toString(16).slice(2)}`,
+            type: 'purchase',
+            createdAt: withTime(dateStr),
+            date: dateStr,
+            products: [{ name: medicineName || '-', quantity: qty, cost }],
+            totalAmount,
+            creditUsed: appliedCredit,
+            amountPaid: 0,
+            dueAmount,
+            dueDate: null,
+            paymentDate: dueAmount <= 0 ? dateStr : null,
+            note: appliedCredit > 0 ? `Used ৳${appliedCredit.toFixed(2)} expired return credit` : '',
+            totalOutstandingDue: Number((normalizedCompany.dueAmount + dueAmount).toFixed(2)),
+          };
+
+          const rebuilt = summarizeCompanyBalances([...baseHistory, purchaseTx]);
+          return {
+            ...normalizedCompany,
+            totalPurchaseAmount: rebuilt.totalPurchaseAmount,
+            amountPaid: rebuilt.amountPaid,
+            dueAmount: rebuilt.dueAmount,
+            returnCredit: rebuilt.returnCredit,
+            transactionHistory: rebuilt.transactionHistory,
+          };
+        },
+        baseCompany
+      );
+
+      if (purchaseTx) {
+        const role = currentRoleRef.current || 'Staff';
+        addCompanyHistoryRecord({
+          companyName: newCompanyState.name,
+          medicineNames: medicineName || '-',
+          quantity: qty,
+          totalAmount,
+          amountPaid: appliedCredit,
+          remainingPayable: Number(purchaseTx.dueAmount || 0),
+          paymentStatus: Number(purchaseTx.dueAmount || 0) <= 0 ? 'Paid (Credit)' : 'Due',
+          addedBy: role,
+        }, role);
+
+        await insertCompanyTransaction({
+          ...purchaseTx,
+          company_id: companyId,
+          totalOutstandingDue: newCompanyState.dueAmount,
+        });
+      }
+    } catch (error) {
+      console.error('Failed to sync inventory purchase to company panel:', error);
+      notify(error?.message || 'Failed to update company due amount.', 'error');
+    }
+  };
+
+  const handleRecordCompanyPayment = async (companyId, amount, paymentDate, paymentMeta = {}) => {
+    try {
+      const requestedPayment = Math.max(0, Number(amount || 0));
+      const paymentDateValue = paymentDate || formatDateOnly();
+      const paymentMethod = String(paymentMeta?.paymentMethod || 'Cash').trim();
+      const note = String(paymentMeta?.note || '').trim();
       let paymentTx = null;
+      let appliedPayment = 0;
 
       const newCompanyState = await commitCompanyUpdateAtomic(companyId, (company) => {
         const normalizedCompany = normalizeCompany(company);
+        const baseHistory = seedCompanyOpeningDueIfNeeded(normalizedCompany);
         const previousDue = Number(normalizedCompany.dueAmount || 0);
-        const nextDue = Number(Math.max(0, previousDue - paymentAmount).toFixed(2));
+        appliedPayment = previousDue > 0 ? Number(Math.min(requestedPayment, previousDue).toFixed(2)) : 0;
+        if (appliedPayment <= 0) {
+          throw new Error('Company has no payable due or payment amount is invalid.');
+        }
+        const nextDue = Number(Math.max(0, previousDue - appliedPayment).toFixed(2));
 
         paymentTx = {
           id: `ctx-${Date.now()}-${Math.random().toString(16).slice(2)}`,
           type: 'payment',
           createdAt: withTime(paymentDateValue),
           date: paymentDateValue,
-          amount: paymentAmount,
+          amount: appliedPayment,
+          paymentMethod,
+          note,
           previousDue,
           remainingDue: nextDue,
           totalOutstandingDue: nextDue,
         };
 
-        const rebuilt = summarizeCompanyBalances([...(normalizedCompany.transactionHistory || []), paymentTx]);
+        const rebuilt = summarizeCompanyBalances([...baseHistory, paymentTx]);
         return {
-          ...normalizedCompany,
-          amountPaid: rebuilt.amountPaid,
-          dueAmount: rebuilt.dueAmount,
-          transactionHistory: rebuilt.transactionHistory,
+          shopBalanceDelta: appliedPayment > 0 ? -appliedPayment : 0,
+          company: {
+            ...normalizedCompany,
+            totalPurchaseAmount: rebuilt.totalPurchaseAmount,
+            amountPaid: rebuilt.amountPaid,
+            dueAmount: rebuilt.dueAmount,
+            transactionHistory: rebuilt.transactionHistory,
+          },
         };
       });
 
@@ -979,7 +1265,7 @@ function App() {
         medicineNames: '-',
         quantity: 0,
         totalAmount: 0,
-        amountPaid: paymentAmount,
+        amountPaid: appliedPayment,
         remainingPayable: newCompanyState.dueAmount,
         paymentStatus: newCompanyState.dueAmount <= 0 ? 'Paid' : 'Partial',
         addedBy: role,
@@ -999,33 +1285,46 @@ function App() {
 
   const handleEditCompanyTransaction = async (companyId, txId, updated) => {
     try {
+      let editedTx = null;
       const newCompanyState = await commitCompanyUpdateAtomic(companyId, (company) => {
         const normalizedCompany = normalizeCompany(company);
+        let paidDelta = 0;
         const nextHistory = (normalizedCompany.transactionHistory || []).map((tx) => {
           if (tx.id !== txId || tx.type !== 'purchase') return tx;
 
-          const totalAmount = Number(updated.totalAmount || 0);
-          const amountPaid = Number(updated.amountPaid || 0);
+          const totalAmount = Math.max(0, Number(updated.totalAmount || 0));
+          const amountPaid = Math.max(0, Number(updated.amountPaid || 0));
+          const oldPaid = Number(tx.amountPaid || 0);
+          paidDelta = Number((amountPaid - oldPaid).toFixed(2));
           const purchaseDate = updated.purchaseDate || tx.date;
+          const prevDateOnly = String(tx.date || tx.createdAt || '').slice(0, 10);
+          const nextDateOnly = String(purchaseDate || '').slice(0, 10);
+          const createdAt = nextDateOnly && nextDateOnly !== prevDateOnly
+            ? withTime(purchaseDate)
+            : (tx.createdAt || withTime(purchaseDate));
 
-          return {
+          editedTx = {
             ...tx,
             products: Array.isArray(updated.products) ? updated.products : tx.products,
             totalAmount,
             amountPaid,
-            dueAmount: Number((totalAmount - amountPaid).toFixed(2)),
-            createdAt: new Date().toISOString(),
+            dueAmount: Number(Math.max(0, totalAmount - amountPaid).toFixed(2)),
+            createdAt,
             date: purchaseDate,
             paymentDate: amountPaid >= totalAmount ? purchaseDate : (tx.paymentDate || null),
           };
+          return editedTx;
         });
         const rebuilt = summarizeCompanyBalances(nextHistory);
         return {
-          ...normalizedCompany,
-          totalPurchaseAmount: rebuilt.totalPurchaseAmount,
-          amountPaid: rebuilt.amountPaid,
-          dueAmount: rebuilt.dueAmount,
-          transactionHistory: rebuilt.transactionHistory,
+          shopBalanceDelta: paidDelta !== 0 ? -paidDelta : 0,
+          company: {
+            ...normalizedCompany,
+            totalPurchaseAmount: rebuilt.totalPurchaseAmount,
+            amountPaid: rebuilt.amountPaid,
+            dueAmount: rebuilt.dueAmount,
+            transactionHistory: rebuilt.transactionHistory,
+          },
         };
       });
 
@@ -1045,13 +1344,451 @@ function App() {
         quantity,
         totalAmount,
         amountPaid,
-        remainingPayable: Number((totalAmount - amountPaid).toFixed(2)),
+        remainingPayable: Number(Math.max(0, totalAmount - amountPaid).toFixed(2)),
         paymentStatus: amountPaid >= totalAmount ? 'Paid' : 'Due',
         addedBy: role,
       }, role);
+
+      if (editedTx) {
+        await insertCompanyTransaction({
+          ...editedTx,
+          company_id: companyId,
+          totalOutstandingDue: newCompanyState.dueAmount,
+        });
+      }
     } catch (error) {
       console.error('Failed to edit company transaction:', error);
       notify(error?.message || 'Failed to edit company transaction. Please try again.', 'error');
+    }
+  };
+
+  const handleCompanyExpiryReturn = async ({ companyId, items }) => {
+    try {
+      const targetCompany = companies.find((c) => c.id === companyId);
+      if (!targetCompany) {
+        throw new Error('Company not found.');
+      }
+      const cleanItems = (Array.isArray(items) ? items : []).filter((item) => Number(item?.quantity || 0) > 0);
+      if (cleanItems.length === 0) {
+        throw new Error('Select at least one expired item and quantity to return.');
+      }
+
+      const medWorkMap = new Map(medicines.map((m) => [m.id, normalizeMedicineRecord(m)]));
+      const deductedLines = [];
+      const touchedMedIds = new Set();
+
+      for (const item of cleanItems) {
+        const med = medWorkMap.get(item.medicineId);
+        if (!med) {
+          throw new Error('Medicine not found in inventory.');
+        }
+        const { medicine: nextMed, deductedLine } = deductExpiredBatchStock(med, item.batchNumber, item.quantity);
+        medWorkMap.set(med.id, nextMed);
+        touchedMedIds.add(med.id);
+        deductedLines.push(deductedLine);
+      }
+
+      const updatedMedicines = [...touchedMedIds].map((id) => medWorkMap.get(id)).filter(Boolean);
+      const totalReturnCost = Number(
+        deductedLines.reduce((sum, line) => sum + Number(line.totalCost || 0), 0).toFixed(2)
+      );
+      if (totalReturnCost < 0) {
+        throw new Error('Invalid return total.');
+      }
+
+      await upsertMedicines(updatedMedicines);
+
+      const nowIso = new Date().toISOString();
+      const today = formatDateOnly();
+      let returnTx = null;
+
+      const newCompanyState = await commitCompanyUpdateAtomic(companyId, (company) => {
+        const normalizedCompany = normalizeCompany(company);
+        const baseHistory = seedCompanyOpeningDueIfNeeded(normalizedCompany);
+
+        returnTx = {
+          id: `ctx-ret-${Date.now()}-${Math.random().toString(16).slice(2)}`,
+          type: 'expiry_return',
+          createdAt: nowIso,
+          date: today,
+          products: deductedLines.map((line) => ({
+            medicineId: line.medicineId,
+            name: line.medicineName,
+            batchNumber: line.batchNumber,
+            batchLabel: line.batchLabel,
+            expiryDate: line.expiryDate,
+            quantity: line.quantity,
+            unitCost: line.unitCost,
+            totalCost: line.totalCost,
+          })),
+          totalAmount: totalReturnCost,
+          creditAmount: totalReturnCost,
+          note: `Expired stock returned to ${normalizedCompany.name}`,
+        };
+
+        const rebuilt = summarizeCompanyBalances([...baseHistory, returnTx]);
+        return {
+          ...normalizedCompany,
+          totalPurchaseAmount: rebuilt.totalPurchaseAmount,
+          amountPaid: rebuilt.amountPaid,
+          dueAmount: rebuilt.dueAmount,
+          returnCredit: rebuilt.returnCredit,
+          transactionHistory: rebuilt.transactionHistory,
+        };
+      });
+
+      const role = currentRoleRef.current || 'Staff';
+      for (const line of deductedLines) {
+        const updatedMed = medWorkMap.get(line.medicineId);
+        addInventoryHistoryRecord({
+          medicineName: line.medicineName,
+          companyName: newCompanyState.name,
+          category: updatedMed?.category || '-',
+          animalType: updatedMed?.animalType || 'Other',
+          batchNo: line.batchLabel,
+          batchLabel: line.batchLabel,
+          previousStock: line.previousBatchStock,
+          addedQuantity: -line.quantity,
+          newTotalStock: updatedMed?.stock ?? line.newBatchStock,
+          purchaseCost: line.unitCost,
+          sellingPrice: Number(updatedMed?.price || 0),
+          totalAmount: line.totalCost,
+          shelfLocation: updatedMed?.location || '-',
+          addedBy: role,
+          action: 'Returned to Company',
+          notes: `Expired (${line.expiryDate}) returned to ${newCompanyState.name}`,
+        }, role);
+
+        addMedicineHistoryRecord({
+          medicineId: line.medicineId,
+          medicineName: line.medicineName,
+          genericName: updatedMed?.genericName || '',
+          category: updatedMed?.category || '-',
+          animalType: updatedMed?.animalType || 'Other',
+          action: 'Returned to Company',
+          previousStock: line.previousBatchStock,
+          addedQuantity: -line.quantity,
+          currentStock: updatedMed?.stock ?? line.newBatchStock,
+          purchaseCost: line.unitCost,
+          sellingPrice: Number(updatedMed?.price || 0),
+          shelfLocation: updatedMed?.location || '-',
+          batchNo: line.batchLabel,
+          supplier: newCompanyState.name,
+          notes: `Expired batch (${line.expiryDate}) returned to company — credit ৳${line.totalCost.toFixed(2)}`,
+        }, role);
+      }
+
+      if (returnTx) {
+        addCompanyHistoryRecord({
+          companyName: newCompanyState.name,
+          medicineNames: deductedLines.map((l) => `${l.medicineName} (${l.batchLabel})`).join(', '),
+          quantity: deductedLines.reduce((sum, l) => sum + Number(l.quantity || 0), 0),
+          totalAmount: totalReturnCost,
+          amountPaid: 0,
+          remainingPayable: newCompanyState.dueAmount,
+          paymentStatus: 'Expiry Return Credit',
+          addedBy: role,
+        }, role);
+
+        await insertCompanyTransaction({
+          ...returnTx,
+          company_id: companyId,
+          totalOutstandingDue: newCompanyState.dueAmount,
+        });
+      }
+
+      notify(
+        `Returned ${deductedLines.reduce((s, l) => s + l.quantity, 0)} expired unit(s) to ${newCompanyState.name}. Return credit: ৳${totalReturnCost.toFixed(2)}`,
+        'success'
+      );
+      return { totalReturnCost, returnCredit: newCompanyState.returnCredit, deductedLines, company: newCompanyState };
+    } catch (error) {
+      console.error('Failed to return expired medicine to company:', error);
+      notify(error?.message || 'Failed to return expired medicine.', 'error');
+      throw error;
+    }
+  };
+
+  const handleAddMedicineWithCompanyCredit = async ({ companyId, medicineInput, requestId = null }) => {
+    try {
+      const targetCompany = companies.find((c) => c.id === companyId);
+      if (!targetCompany) {
+        throw new Error('Company not found.');
+      }
+
+      const medName = String(medicineInput?.name || '').trim();
+      const qty = Math.max(0, parseInt(medicineInput?.stock, 10) || 0);
+      const price = Number(medicineInput?.price || 0);
+      const cost = Number(medicineInput?.cost || 0);
+      const expiryDate = normalizeExpiryDateString(medicineInput?.expiryDate);
+      const cashPaidInput = Math.max(0, Number(medicineInput?.cashPaid || 0));
+
+      if (!medName || qty <= 0 || cost < 0 || price < 0) {
+        throw new Error('Please provide medicine name, valid quantity (> 0), cost, and selling price.');
+      }
+
+      const nowIso = new Date().toISOString();
+      const today = formatDateOnly();
+      const role = currentRoleRef.current || 'Staff';
+      const existingMed = findDuplicateMedicine(medicines, medName, targetCompany.name);
+
+      let savedMed = null;
+      let addedBatchLabel = 'Batch 1';
+      let previousTotalStock = 0;
+
+      if (existingMed) {
+        const normalizedExisting = normalizeMedicineRecord(existingMed);
+        previousTotalStock = Number(normalizedExisting.stock || 0);
+        const { medicine: mergedMed, batch: targetBatch } = addOrMergeBatchByExpiry(normalizedExisting, {
+          quantity: qty,
+          purchaseCost: cost,
+          sellingPrice: price,
+          location: normalizedExisting.location || '',
+          expiryDate,
+          stockInDate: nowIso,
+          purchaseDate: nowIso,
+          notes: medicineInput?.description?.trim() || 'Added via Company Return Credit',
+        });
+        savedMed = mergedMed;
+        addedBatchLabel = targetBatch?.batchLabel || formatBatchLabel(targetBatch?.batchNumber);
+      } else {
+        savedMed = normalizeMedicineRecord({
+          id: `MED-${Date.now().toString().slice(-4)}-${Math.floor(10 + Math.random() * 90)}`,
+          name: medName,
+          companyName: targetCompany.name,
+          genericName: String(medicineInput?.genericName || '').trim(),
+          category: medicineInput?.category || 'Tablet',
+          animalType: medicineInput?.animalType || 'Other',
+          price,
+          cost,
+          stock: qty,
+          location: '',
+          description: String(medicineInput?.description || '').trim(),
+          batches: [{
+            batchNumber: 1,
+            batchLabel: 'Batch 1',
+            quantity: qty,
+            purchaseCost: cost,
+            sellingPrice: price,
+            location: '',
+            expiryDate,
+            stockInDate: nowIso,
+            purchaseDate: nowIso,
+            notes: 'Added via Company Return Credit',
+          }],
+        });
+      }
+
+      const totalAmount = Number((qty * cost).toFixed(2));
+      let creditUsed = 0;
+      let amountPaid = 0;
+      let dueAmount = 0;
+      let purchaseTx = null;
+
+      await upsertMedicine(savedMed);
+
+      const newCompanyState = await commitCompanyUpdateAtomic(companyId, (company) => {
+        const normalizedCompany = normalizeCompany(company);
+        const baseHistory = seedCompanyOpeningDueIfNeeded(normalizedCompany);
+        const availableCredit = Number(normalizedCompany.returnCredit || 0);
+        creditUsed = Number(Math.min(availableCredit, totalAmount).toFixed(2));
+        const remainderAfterCredit = Number(Math.max(0, totalAmount - creditUsed).toFixed(2));
+        amountPaid = Number(Math.min(remainderAfterCredit, cashPaidInput).toFixed(2));
+        dueAmount = Number(Math.max(0, remainderAfterCredit - amountPaid).toFixed(2));
+
+        purchaseTx = {
+          id: `ctx-${Date.now()}-${Math.random().toString(16).slice(2)}`,
+          type: 'purchase',
+          createdAt: nowIso,
+          date: today,
+          products: [{
+            name: savedMed.name,
+            quantity: qty,
+            cost,
+            expiryDate,
+          }],
+          totalAmount,
+          creditUsed,
+          amountPaid,
+          dueAmount,
+          dueDate: null,
+          paymentDate: dueAmount <= 0 ? today : null,
+          note: creditUsed > 0 ? `Used ৳${creditUsed.toFixed(2)} expired return credit` : '',
+        };
+
+        const rebuilt = summarizeCompanyBalances([...baseHistory, purchaseTx]);
+        const nextRequests = Array.isArray(normalizedCompany.replacementRequests)
+          ? normalizedCompany.replacementRequests.map((req) => (
+              requestId && req.id === requestId
+                ? {
+                    ...req,
+                    status: 'Fulfilled',
+                    fulfilledAt: nowIso,
+                    fulfilledProductName: savedMed.name,
+                    fulfilledQuantity: qty,
+                    creditApplied: creditUsed,
+                  }
+                : req
+            ))
+          : [];
+        return {
+          shopBalanceDelta: amountPaid > 0 ? -amountPaid : 0,
+          company: {
+            ...normalizedCompany,
+            totalPurchaseAmount: rebuilt.totalPurchaseAmount,
+            amountPaid: rebuilt.amountPaid,
+            dueAmount: rebuilt.dueAmount,
+            returnCredit: rebuilt.returnCredit,
+            replacementRequests: nextRequests,
+            transactionHistory: rebuilt.transactionHistory,
+          },
+        };
+      });
+
+      addInventoryHistoryRecord({
+        medicineName: savedMed.name,
+        companyName: targetCompany.name,
+        category: savedMed.category,
+        animalType: savedMed.animalType,
+        batchNo: addedBatchLabel,
+        batchLabel: addedBatchLabel,
+        previousStock: previousTotalStock,
+        addedQuantity: qty,
+        newTotalStock: savedMed.stock,
+        purchaseCost: cost,
+        sellingPrice: price,
+        totalAmount,
+        shelfLocation: savedMed.location || '',
+        addedBy: role,
+        action: existingMed ? 'Stock In' : 'Created',
+        notes: creditUsed > 0 ? `Added using ৳${creditUsed.toFixed(2)} company return credit` : '',
+      }, role);
+
+      addMedicineHistoryRecord({
+        medicineId: savedMed.id,
+        medicineName: savedMed.name,
+        genericName: savedMed.genericName,
+        category: savedMed.category,
+        animalType: savedMed.animalType,
+        action: existingMed ? 'Stock In' : 'Created',
+        previousStock: previousTotalStock,
+        addedQuantity: qty,
+        currentStock: savedMed.stock,
+        purchaseCost: cost,
+        sellingPrice: price,
+        shelfLocation: savedMed.location || '',
+        batchNo: addedBatchLabel,
+        supplier: targetCompany.name,
+        notes: creditUsed > 0
+          ? `Added with ৳${creditUsed.toFixed(2)} expired return credit (Exp: ${expiryDate || 'None'})`
+          : `Added via Company Panel (Exp: ${expiryDate || 'None'})`,
+      }, role);
+
+      if (purchaseTx) {
+        addCompanyHistoryRecord({
+          companyName: newCompanyState.name,
+          medicineNames: savedMed.name,
+          quantity: qty,
+          totalAmount,
+          amountPaid: Number((amountPaid + creditUsed).toFixed(2)),
+          remainingPayable: dueAmount,
+          paymentStatus: dueAmount <= 0 ? 'Paid' : 'Due',
+          addedBy: role,
+        }, role);
+
+        await insertCompanyTransaction({
+          ...purchaseTx,
+          company_id: companyId,
+          totalOutstandingDue: newCompanyState.dueAmount,
+        });
+      }
+
+      notify(
+        `Added ${savedMed.name} (${qty} units) to inventory. Return credit applied: ৳${creditUsed.toFixed(2)}.`,
+        'success'
+      );
+      return { medicine: savedMed, company: newCompanyState, creditUsed, dueAmount };
+    } catch (error) {
+      console.error('Failed to add medicine with company credit:', error);
+      notify(error?.message || 'Failed to add product using return credit.', 'error');
+      throw error;
+    }
+  };
+
+  const handleApplyCompanyCreditToDue = async ({ companyId, amount = null }) => {
+    try {
+      const nowIso = new Date().toISOString();
+      const today = formatDateOnly();
+      let adjustTx = null;
+      let appliedAmount = 0;
+
+      const updatedCompany = await commitCompanyUpdateAtomic(companyId, (company) => {
+        const normalizedCompany = normalizeCompany(company);
+        const baseHistory = seedCompanyOpeningDueIfNeeded(normalizedCompany);
+        const availCredit = Number(normalizedCompany.returnCredit || 0);
+        const currDue = Number(normalizedCompany.dueAmount || 0);
+        const requested = amount === null ? availCredit : Math.max(0, Number(amount || 0));
+        appliedAmount = Number(Math.min(availCredit, currDue, requested).toFixed(2));
+        if (appliedAmount <= 0) {
+          throw new Error('No payable due or return credit available to apply.');
+        }
+
+        adjustTx = {
+          id: `ctx-cred-${Date.now()}-${Math.random().toString(16).slice(2)}`,
+          type: 'credit_adjustment',
+          createdAt: nowIso,
+          date: today,
+          amount: appliedAmount,
+          note: 'Applied expired return credit to company payable due',
+        };
+
+        const rebuilt = summarizeCompanyBalances([...baseHistory, adjustTx]);
+        return {
+          ...normalizedCompany,
+          totalPurchaseAmount: rebuilt.totalPurchaseAmount,
+          amountPaid: rebuilt.amountPaid,
+          dueAmount: rebuilt.dueAmount,
+          returnCredit: rebuilt.returnCredit,
+          transactionHistory: rebuilt.transactionHistory,
+        };
+      });
+
+      if (adjustTx) {
+        const role = currentRoleRef.current || 'Staff';
+        addCompanyHistoryRecord({
+          companyName: updatedCompany.name,
+          medicineNames: 'Return Credit Adjustment',
+          quantity: 0,
+          totalAmount: 0,
+          amountPaid: appliedAmount,
+          remainingPayable: updatedCompany.dueAmount,
+          paymentStatus: 'Credit Applied',
+          addedBy: role,
+        }, role);
+
+        await insertCompanyTransaction({
+          ...adjustTx,
+          company_id: companyId,
+          totalOutstandingDue: updatedCompany.dueAmount,
+        });
+      }
+
+      notify(`Applied ৳${appliedAmount.toFixed(2)} return credit toward ${updatedCompany.name}'s due.`, 'success');
+      return { appliedAmount, company: updatedCompany };
+    } catch (error) {
+      console.error('Failed to apply company credit to due:', error);
+      notify(error?.message || 'Failed to apply return credit to due.', 'error');
+      throw error;
+    }
+  };
+
+  const handleLoadDemoData = async () => {
+    try {
+      await pushDemoData();
+      notify('Sample pharmacy demo data loaded successfully.', 'success');
+    } catch (error) {
+      console.error('Failed to load demo data:', error);
+      notify(error?.message || 'Failed to load demo data.', 'error');
     }
   };
 
@@ -1067,6 +1804,7 @@ function App() {
             currentRole={currentRole}
             setActiveTab={setActiveTab}
             setInventoryFilter={setInventoryFilter}
+            onLoadDemoData={handleLoadDemoData}
             language={language}
             t={t}
           />
@@ -1079,6 +1817,7 @@ function App() {
             onAddCustomer={handleAddCustomer}
             customers={customers}
             currentRole={currentRole}
+            onBack={goToDashboard}
             language={language}
             t={t}
           />
@@ -1087,12 +1826,16 @@ function App() {
         return (
           <Inventory
             medicines={medicines}
+            companies={companies}
             onAddMedicine={handleAddMedicine}
             onUpdateMedicine={handleUpdateMedicine}
             onDeleteMedicine={handleDeleteMedicine}
+            onAddCompany={handleAddCompany}
+            onInventoryCompanyPurchase={handleInventoryCompanyPurchase}
             currentRole={currentRole}
             alertFilter={inventoryFilter}
             setAlertFilter={setInventoryFilter}
+            onBack={goToDashboard}
             language={language}
             t={t}
           />
@@ -1106,6 +1849,7 @@ function App() {
             companies={companies}
             returns={returns}
             currentRole={currentRole}
+            onBack={goToDashboard}
             language={language}
             t={t}
             onNavigateAway={registerLockFinance}
@@ -1120,6 +1864,7 @@ function App() {
             onUpdateCustomer={handleUpdateCustomer}
             onDeleteCustomer={handleDeleteCustomer}
             onReceivePayment={handleReceivePayment}
+            onBack={goToDashboard}
             language={language}
             t={t}
           />
@@ -1128,12 +1873,17 @@ function App() {
         return (
           <CompanyPanel
             companies={companies}
+            medicines={medicines}
             onAddCompany={handleAddCompany}
             onUpdateCompany={handleUpdateCompany}
             onDeleteCompany={handleDeleteCompany}
             onAddCompanyPurchase={handleAddCompanyPurchase}
             onRecordCompanyPayment={handleRecordCompanyPayment}
             onEditCompanyTransaction={handleEditCompanyTransaction}
+            onReturnExpiredToCompany={handleCompanyExpiryReturn}
+            onAddMedicineWithCompanyCredit={handleAddMedicineWithCompanyCredit}
+            onApplyCreditToDue={handleApplyCompanyCreditToDue}
+            onBack={goToDashboard}
             language={language}
             t={t}
           />
@@ -1147,12 +1897,26 @@ function App() {
             returns={returns}
             onProcessReturn={handleProcessReturn}
             currentRole={currentRole}
+            onBack={goToDashboard}
             language={language}
             t={t}
           />
         );
       case 'users':
-        return <UsersPanel currentUser={currentUser} notify={notify} />;
+        return currentRole === 'Admin'
+          ? <UsersPanel currentUser={currentUser} notify={notify} onBack={goToDashboard} t={t} />
+          : (
+            <div className="page-container fade-in">
+              <div className="glass-card access-denied-card">
+                <span className="denied-icon">🔒</span>
+                <h2>{t.reports.accessDeniedTitle}</h2>
+                <p>{t.reports.accessDeniedDesc}</p>
+                <button type="button" className="btn btn-secondary" style={{ marginTop: '12px' }} onClick={goToDashboard}>
+                  {t.common?.back || '← Back'}
+                </button>
+              </div>
+            </div>
+          );
       default:
         return (
           <Dashboard
@@ -1194,15 +1958,7 @@ function App() {
     <div className="app-container">
       <Sidebar
         activeTab={activeTab}
-        setActiveTab={(tab) => {
-          if (activeTab === 'reports' && tab !== 'reports') {
-            lockFinance();
-          }
-          setActiveTab(tab);
-          if (tab === 'inventory') {
-            setInventoryFilter('All');
-          }
-        }}
+        setActiveTab={navigateTab}
         currentRole={currentRole}
         language={language}
         t={t}

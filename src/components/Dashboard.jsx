@@ -1,38 +1,38 @@
-import React from 'react';
+import React, { useState } from 'react';
 import './Dashboard.css';
-import { formatDateOnly, normalizeDate } from '../utils/dateUtils';
-import { getMedicineExpirySummary, getMedicineTotalStock } from '../utils/inventoryBatchUtils';
+import ConfirmDialog from './ConfirmDialog';
+import { getMedicineTotalStock, getMedicineExpirySummary } from '../utils/inventoryBatchUtils';
 
-export default function Dashboard({ medicines, transactions, currentRole, setActiveTab, setInventoryFilter, t }) {
-  const TODAY = formatDateOnly();
-
-  const EXPIRY_WARNING_DAYS = 30;
-  const getMedicineEffectiveExpiry = (med) => {
-    return getMedicineExpirySummary(med, TODAY, EXPIRY_WARNING_DAYS).displayExpiry || normalizeDate(med.expiryDate);
-  };
-
-  const isMedicineHasExpiredBatch = (med) => {
-    return getMedicineExpirySummary(med, TODAY, EXPIRY_WARNING_DAYS).hasExpiredBatches;
-  };
-
-  const isMedicineExpiringSoon = (med) => {
-    return getMedicineExpirySummary(med, TODAY, EXPIRY_WARNING_DAYS).hasExpiringBatches;
-  };
+export default function Dashboard({ medicines, transactions, currentRole, setActiveTab, setInventoryFilter, onLoadDemoData, t }) {
+  const [showDemoConfirm, setShowDemoConfirm] = useState(false);
+  const [expiryAlertTab, setExpiryAlertTab] = useState('all'); // 'all' | 'high_risk' | 'expired'
 
   const safeTransactions = Array.isArray(transactions) ? transactions : [];
   const safeMedicines = Array.isArray(medicines) ? medicines : [];
-
-  const expiredMedicines = safeMedicines.filter(m => isMedicineHasExpiredBatch(m));
-  const expiringSoonMedicines = safeMedicines.filter(m => {
-    if (!isMedicineExpiringSoon(m)) return false;
-    return !isMedicineHasExpiredBatch(m);
-  });
-  const totalUrgentCount = expiredMedicines.length + expiringSoonMedicines.length;
 
   const totalItems = safeMedicines.length;
 
   const lowStockMedicines = safeMedicines.filter(m => getMedicineTotalStock(m) < 15);
   const lowStockCount = lowStockMedicines.length;
+
+  const expiryAlerts = safeMedicines
+    .map((m) => ({ medicine: m, summary: getMedicineExpirySummary(m) }))
+    .filter(({ summary }) => summary.hasAnyAlert);
+  const allExpiryAlertBatches = expiryAlerts
+    .flatMap(({ medicine, summary }) => ([
+      ...summary.expiredBatches.map((b) => ({ medicine, batch: b, kind: 'expired' })),
+      ...summary.highRiskBatches.map((b) => ({ medicine, batch: b, kind: 'high_risk' })),
+    ]))
+    .sort((a, b) => {
+      if (a.kind !== b.kind) return a.kind === 'expired' ? -1 : 1;
+      return (a.batch.expiryStatus?.daysLeft ?? 9999) - (b.batch.expiryStatus?.daysLeft ?? 9999);
+    });
+  const visibleExpiryAlertBatches = allExpiryAlertBatches.filter((entry) => (
+    expiryAlertTab === 'all' || entry.kind === expiryAlertTab
+  ));
+  const highRiskExpiryCount = expiryAlerts.filter(({ summary }) => summary.isHighRisk).length;
+  const expiredMedicinesCount = expiryAlerts.filter(({ summary }) => summary.hasExpiredStock).length;
+  const totalExpiryAlertCount = expiryAlerts.length;
 
   // Sales by Category (general inventory statistics - safe for all roles)
   const categorySales = {};
@@ -51,29 +51,21 @@ export default function Dashboard({ medicines, transactions, currentRole, setAct
 
   return (
     <div className="page-container fade-in">
-      <div className="dashboard-welcome">
-        <h2>{t.dashboard.welcomeAdmin}</h2>
-        <p className="welcome-text">{t.dashboard.intro}</p>
-      </div>
-
-      {totalUrgentCount > 0 && (
-        <div 
-          className="expiry-alert-banner" 
-          onClick={() => { 
-            setInventoryFilter('Expiring/Expired'); 
-            setActiveTab('inventory'); 
-          }}
-          title="Click to view expiring medicines"
-        >
-          <div className="banner-content">
-            <span className="alert-icon">🚨</span>
-            <span className="banner-text">
-              <strong>{t.dashboard.expiryAlert}</strong> {t.dashboard.expiryMessage.replace('{count}', totalUrgentCount)}
-            </span>
-          </div>
-          <span className="banner-action">{t.dashboard.viewProducts}</span>
+      <div className="dashboard-welcome" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '16px', flexWrap: 'wrap' }}>
+        <div>
+          <h2>{t.dashboard.welcomeAdmin}</h2>
+          <p className="welcome-text">{t.dashboard.intro}</p>
         </div>
-      )}
+        {currentRole === 'Admin' && onLoadDemoData && (
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            onClick={() => setShowDemoConfirm(true)}
+          >
+            🌱 Load Demo Data
+          </button>
+        )}
+      </div>
 
       {/* KPI Cards Grid */}
       <div className="kpi-grid">
@@ -104,19 +96,20 @@ export default function Dashboard({ medicines, transactions, currentRole, setAct
           </div>
         </div>
 
-        <div 
+        <div
           className="glass-card kpi-card danger-border clickable-kpi"
           onClick={() => {
-            setInventoryFilter('Expiring/Expired');
-            setActiveTab('inventory');
+            document.getElementById('dashboard-expiry-alerts')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
           }}
-          title="Click to view expiring medicines"
+          title="Click to jump to Expiry Alert section"
         >
-          <div className="kpi-icon danger-icon">⏰</div>
+          <div className="kpi-icon danger-icon">⏳</div>
           <div className="kpi-data">
-            <span className="kpi-title">{t.dashboard.expiryWarnings}</span>
-            <h3 className="kpi-value text-danger">{totalUrgentCount}</h3>
-            <span className="kpi-subtext">{expiredMedicines.length} expired | {expiringSoonMedicines.length} expiring soon</span>
+            <span className="kpi-title">Expiry Alert (≤ 3 Months)</span>
+            <h3 className="kpi-value text-danger">{totalExpiryAlertCount}</h3>
+            <span className="kpi-subtext">
+              {highRiskExpiryCount} High Risk &bull; {expiredMedicinesCount} Expired
+            </span>
           </div>
         </div>
       </div>
@@ -129,20 +122,22 @@ export default function Dashboard({ medicines, transactions, currentRole, setAct
               <h3>{t.dashboard.salesByCategory}</h3>
               <p className="section-description">{t.dashboard.salesByCategoryDesc}</p>
               
-              {categories.length > 0 ? (
-                <div className="chart-wrapper">
-                  <svg className="bar-chart-svg" viewBox="0 0 500 200">
+              {categories.length > 0 ? (() => {
+                const chartWidth = Math.max(500, categories.length * 64 + 80);
+                const barWidth = 36;
+                const spacing = (chartWidth - 90) / categories.length;
+                return (
+                <div className="chart-wrapper" style={{ overflowX: 'auto' }}>
+                  <svg className="bar-chart-svg" viewBox={`0 0 ${chartWidth} 200`} style={{ minWidth: `${chartWidth}px` }}>
                     {/* Grid lines */}
-                    <line x1="50" y1="20" x2="480" y2="20" stroke="rgba(255,255,255,0.05)" />
-                    <line x1="50" y1="70" x2="480" y2="70" stroke="rgba(255,255,255,0.05)" />
-                    <line x1="50" y1="120" x2="480" y2="120" stroke="rgba(255,255,255,0.05)" />
-                    <line x1="50" y1="160" x2="480" y2="160" stroke="rgba(255,255,255,0.1)" />
+                    <line x1="40" y1="20" x2={chartWidth - 20} y2="20" stroke="rgba(255,255,255,0.05)" />
+                    <line x1="40" y1="70" x2={chartWidth - 20} y2="70" stroke="rgba(255,255,255,0.05)" />
+                    <line x1="40" y1="120" x2={chartWidth - 20} y2="120" stroke="rgba(255,255,255,0.05)" />
+                    <line x1="40" y1="160" x2={chartWidth - 20} y2="160" stroke="rgba(255,255,255,0.1)" />
 
                     {/* Bars */}
                     {categories.map((cat, idx) => {
-                      const barWidth = 40;
-                      const spacing = (400 / categories.length);
-                      const x = 70 + idx * spacing;
+                      const x = 55 + idx * spacing + (spacing - barWidth) / 2;
                       const value = categorySales[cat];
                       const barHeight = (value / maxSalesValue) * 130;
                       const y = 160 - barHeight;
@@ -177,7 +172,7 @@ export default function Dashboard({ medicines, transactions, currentRole, setAct
                             fill="var(--text-secondary)"
                             fontSize="10"
                           >
-                            {cat}
+                            {cat.length > 10 ? `${cat.slice(0, 9)}…` : cat}
                           </text>
                         </g>
                       );
@@ -191,7 +186,8 @@ export default function Dashboard({ medicines, transactions, currentRole, setAct
                     </defs>
                   </svg>
                 </div>
-              ) : (
+                );
+              })() : (
                 <div className="empty-chart">
                   <span>{t.dashboard.noData}</span>
                 </div>
@@ -211,55 +207,61 @@ export default function Dashboard({ medicines, transactions, currentRole, setAct
         {/* Alerts & Warnings Panel */}
         <div className="glass-card dashboard-alerts-section">
           <h3>{t.dashboard.urgentAlerts}</h3>
-          <p className="section-description">{t.dashboard.urgentAlertsDesc}</p>
+          <p className="section-description">High-risk medicines (≤ 3 months expiry left), expired stock, and low stock items.</p>
           
           <div className="alerts-list">
-            {expiredMedicines.map(m => (
-              <div key={m.id} className="alert-item danger-item">
-                <span className="alert-icon">☠️</span>
-                <div className="alert-info">
-                  <h4>{m.name} <span className="alert-generic">({m.genericName})</span></h4>
-                  <p className="alert-desc text-danger">{t.dashboard.expiredOn.replace('{date}', getMedicineEffectiveExpiry(m))}</p>
-                </div>
-                {currentRole === 'Admin' && (
-                  <button className="btn btn-secondary btn-sm" onClick={() => setActiveTab('inventory')}>
-                    Manage
+            {expiryAlerts.map(({ medicine: m, summary }) => {
+              const targetBatch = summary.expiredBatches[0] || summary.highRiskBatches[0];
+              return (
+                <div key={`exp-${m.id}`} className={`alert-item ${summary.hasExpiredStock ? 'danger-item' : 'warning-item'}`}>
+                  <span className="alert-icon">{summary.hasExpiredStock ? '🚨' : '⏳'}</span>
+                  <div className="alert-info">
+                    <h4>
+                      {m.name}{' '}
+                      <span
+                        className={`badge ${summary.hasExpiredStock ? 'badge-danger' : 'badge-warning'}`}
+                        style={{ marginLeft: '6px', fontSize: '10px' }}
+                      >
+                        {summary.hasExpiredStock ? 'EXPIRED' : 'HIGH RISK (≤ 3M)'}
+                      </span>
+                    </h4>
+                    <p className={`alert-desc ${summary.hasExpiredStock ? 'text-danger' : 'text-warning'}`}>
+                      {m.companyName || '-'} &bull; {targetBatch?.batchLabel || 'Batch'} &bull; Exp: {targetBatch?.expiryDate || '-'}
+                      {summary.hasExpiredStock
+                        ? ` (${summary.expiredStockCount} expired units — return in Company Panel)`
+                        : ` (${summary.nearestStatus?.daysLeft ?? 0} days left • ${summary.highRiskStockCount} units)`}
+                    </p>
+                  </div>
+                  <button
+                    className="btn btn-secondary btn-sm"
+                    onClick={() => {
+                      if (summary.hasExpiredStock) {
+                        setActiveTab('companies');
+                      } else {
+                        document.getElementById('dashboard-expiry-alerts')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                      }
+                    }}
+                  >
+                    {summary.hasExpiredStock ? 'Return' : 'View'}
                   </button>
-                )}
-              </div>
-            ))}
-
-            {expiringSoonMedicines.map(m => (
-              <div key={m.id} className="alert-item danger-item">
-                <span className="alert-icon">📅</span>
-                <div className="alert-info">
-                  <h4>{m.name} <span className="alert-generic">({m.genericName})</span></h4>
-                  <p className="alert-desc text-danger">{t.dashboard.expiringSoonText.replace('{date}', getMedicineEffectiveExpiry(m))}</p>
                 </div>
-                {currentRole === 'Admin' && (
-                  <button className="btn btn-secondary btn-sm" onClick={() => setActiveTab('inventory')}>
-                    Manage
-                  </button>
-                )}
-              </div>
-            ))}
+              );
+            })}
 
             {lowStockMedicines.map(m => (
               <div key={m.id} className="alert-item warning-item">
                 <span className="alert-icon">⚠️</span>
                 <div className="alert-info">
-                  <h4>{m.name} <span className="alert-generic">({m.genericName})</span></h4>
+                  <h4>{m.name} {m.genericName ? <span className="alert-generic">({m.genericName})</span> : null}</h4>
                   <p className="alert-desc text-warning">{t.dashboard.lowStockText.replace('{count}', m.stock)}</p>
                 </div>
-                {currentRole === 'Admin' && (
-                  <button className="btn btn-secondary btn-sm" onClick={() => setActiveTab('inventory')}>
-                    {t.dashboard.restock}
-                  </button>
-                )}
+                <button className="btn btn-secondary btn-sm" onClick={() => setActiveTab('inventory')}>
+                  {t.dashboard.restock}
+                </button>
               </div>
             ))}
 
-            {lowStockCount === 0 && totalUrgentCount === 0 && (
+            {lowStockCount === 0 && totalExpiryAlertCount === 0 && (
               <div className="all-clear">
                 <span className="clear-icon">✅</span>
                 <h4>{t.dashboard.allClear}</h4>
@@ -269,6 +271,107 @@ export default function Dashboard({ medicines, transactions, currentRole, setAct
           </div>
         </div>
       </div>
+
+      {/* Dedicated Expiry Alert Section (Dashboard Only) */}
+      <div id="dashboard-expiry-alerts" className={`glass-card dashboard-expiry-panel ${expiredMedicinesCount > 0 ? 'has-expired' : ''}`}>
+        <div className="dashboard-expiry-header">
+          <div>
+            <h3>⏳ Expiry Alert Section</h3>
+            <p className="section-description" style={{ marginBottom: 0 }}>
+              Medicines with <strong>≤ 3 months</strong> expiry left are marked <strong>HIGH RISK</strong>. Expired stock can be returned in Company Panel.
+            </p>
+          </div>
+          <div className="dashboard-expiry-tabs">
+            <button
+              type="button"
+              className={`btn btn-sm ${expiryAlertTab === 'all' ? 'btn-primary' : 'btn-secondary'}`}
+              onClick={() => setExpiryAlertTab('all')}
+            >
+              All ({allExpiryAlertBatches.length})
+            </button>
+            <button
+              type="button"
+              className={`btn btn-sm ${expiryAlertTab === 'high_risk' ? 'btn-primary' : 'btn-secondary'}`}
+              onClick={() => setExpiryAlertTab('high_risk')}
+            >
+              High Risk ≤ 3M ({allExpiryAlertBatches.filter((e) => e.kind === 'high_risk').length})
+            </button>
+            <button
+              type="button"
+              className={`btn btn-sm ${expiryAlertTab === 'expired' ? 'btn-danger' : 'btn-secondary'}`}
+              onClick={() => setExpiryAlertTab('expired')}
+            >
+              Expired ({allExpiryAlertBatches.filter((e) => e.kind === 'expired').length})
+            </button>
+            {expiredMedicinesCount > 0 && (
+              <button
+                type="button"
+                className="btn btn-danger btn-sm"
+                onClick={() => setActiveTab('companies')}
+              >
+                ↩️ Return Expired in Company Panel
+              </button>
+            )}
+          </div>
+        </div>
+
+        {visibleExpiryAlertBatches.length === 0 ? (
+          <div className="all-clear" style={{ padding: '24px 12px' }}>
+            <span className="clear-icon">✅</span>
+            <h4>No Expiry Alerts</h4>
+            <p style={{ margin: 0 }}>No expired or high-risk (≤ 3 months) medicine batches right now.</p>
+          </div>
+        ) : (
+          <div className="dashboard-expiry-grid">
+            {visibleExpiryAlertBatches.map(({ medicine, batch, kind }) => (
+              <div
+                key={`dash-exp-${medicine.id}-${batch.batchNumber}`}
+                className={`dashboard-expiry-item ${kind === 'expired' ? 'is-expired' : 'is-high-risk'}`}
+              >
+                <div>
+                  <div className="dashboard-expiry-title">
+                    <strong>{medicine.name}</strong>
+                    <span className={`badge ${kind === 'expired' ? 'badge-danger' : 'badge-warning'}`}>
+                      {kind === 'expired' ? 'EXPIRED' : 'HIGH RISK (≤ 3M)'}
+                    </span>
+                  </div>
+                  <div className="dashboard-expiry-meta">
+                    {medicine.companyName || '-'} &bull; {batch.batchLabel} &bull; Exp: <strong>{batch.expiryDate}</strong>
+                    {' · '}
+                    {kind === 'expired'
+                      ? `Expired ${Math.abs(batch.expiryStatus?.daysLeft || 0)}d ago`
+                      : `${batch.expiryStatus?.daysLeft ?? 0}d left`}
+                    {' · '}Stock: <strong>{batch.quantity}</strong>
+                  </div>
+                </div>
+                {kind === 'expired' && (
+                  <button
+                    type="button"
+                    className="btn btn-danger btn-sm"
+                    onClick={() => setActiveTab('companies')}
+                  >
+                    Return
+                  </button>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      <ConfirmDialog
+        open={showDemoConfirm}
+        title="Load Demo Data"
+        message="This will populate sample medicines, companies, customers, sales transactions, and returns. Continue?"
+        confirmLabel="Load Demo Data"
+        cancelLabel={t.common?.cancel || 'Cancel'}
+        onConfirm={() => {
+          setShowDemoConfirm(false);
+          onLoadDemoData?.();
+        }}
+        onCancel={() => setShowDemoConfirm(false)}
+        t={t}
+      />
     </div>
   );
 }

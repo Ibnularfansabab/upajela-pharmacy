@@ -3,7 +3,7 @@ import './CustomerPanel.css';
 import { rebuildCustomerHistoryTimeline, getOldestOutstandingDueDate } from '../utils/customerHistory';
 import ConfirmDialog from './ConfirmDialog';
 
-export default function CustomerPanel({ customers, shopBalance, onAddCustomer, onUpdateCustomer, onDeleteCustomer, onReceivePayment, t }) {
+export default function CustomerPanel({ customers, shopBalance, onAddCustomer, onUpdateCustomer, onDeleteCustomer, onReceivePayment, onBack, t }) {
   // Search & Filter state
   const [searchTerm, setSearchTerm] = useState('');
   const [activeTab, setActiveTab] = useState('All'); // 'All' | '15' | '30'
@@ -72,7 +72,7 @@ export default function CustomerPanel({ customers, shopBalance, onAddCustomer, o
     const referenceDateStr = getOldestOutstandingDueDate(customer.paymentHistory || []);
     if (!referenceDateStr) {
       const createdAt = customer.createdAt ? new Date(customer.createdAt).getTime() : NaN;
-      if (Number.isNaN(createdAt)) return '15';
+      if (Number.isNaN(createdAt)) return 'none';
       const daysOld = (Date.now() - createdAt) / (1000 * 60 * 60 * 24);
       if (daysOld >= 30) return '30';
       if (daysOld >= 15) return '15';
@@ -80,7 +80,7 @@ export default function CustomerPanel({ customers, shopBalance, onAddCustomer, o
     }
 
     const referenceDate = new Date(referenceDateStr).getTime();
-    if (Number.isNaN(referenceDate)) return '15';
+    if (Number.isNaN(referenceDate)) return 'none';
     const daysOld = (Date.now() - referenceDate) / (1000 * 60 * 60 * 24);
     if (daysOld >= 30) return '30';
     if (daysOld >= 15) return '15';
@@ -165,7 +165,7 @@ export default function CustomerPanel({ customers, shopBalance, onAddCustomer, o
 
       const initialDue = Math.max(0, Number(formInitialDue || 0));
       const newCustomer = {
-        id: `CUST-${Math.floor(100 + Math.random() * 900)}`,
+        id: `CUST-${Date.now().toString().slice(-4)}-${Math.floor(10 + Math.random() * 90)}`,
         name: formName.trim(),
         phone: formPhone.trim(),
         address: formAddress.trim(),
@@ -235,7 +235,10 @@ export default function CustomerPanel({ customers, shopBalance, onAddCustomer, o
 
   const submitPayment = () => {
     const amount = Number(paymentValue);
-    if (!Number.isFinite(amount) || !amount || amount <= 0) return;
+    if (!Number.isFinite(amount) || !amount || amount <= 0) {
+      setPaymentError('Please enter a valid payment amount greater than 0.');
+      return;
+    }
 
     const customer = customers.find((entry) => entry.id === paymentCustomerId);
     const currentDue = Number(customer?.dueAmount ?? customer?.totalDue ?? 0);
@@ -275,9 +278,14 @@ export default function CustomerPanel({ customers, shopBalance, onAddCustomer, o
           <h2>{t.customer.registerTitle}</h2>
           <p className="subtitle">{t.customer.registerDesc}</p>
         </div>
-        <button className="btn btn-primary" onClick={openAddModal}>
-          {t.customer.addButton}
-        </button>
+        <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', alignItems: 'center' }}>
+          <button type="button" className="btn btn-secondary" onClick={onBack}>
+            {t.common?.back || '← Back'}
+          </button>
+          <button className="btn btn-primary" onClick={openAddModal}>
+            {t.customer.addButton}
+          </button>
+        </div>
       </div>
 
       {/* Filters Toolbar */}
@@ -385,22 +393,35 @@ export default function CustomerPanel({ customers, shopBalance, onAddCustomer, o
                               {getHistoryEntries(customer)
                                 .map((entry) => (
                                   <div key={entry.id} className={`history-item history-${entry.type}`}>
-                                    <div className="history-main">
-                                      <span className="history-badge purchase">{entry.type === 'sale' ? t.customer.typeSale : t.customer.typePayment}</span>
-                                      <span className="history-date">{formatDateTime(getTransactionTimestamp(entry))}</span>
-                                      <span className="history-detail">
-                                        {entry.invoiceNumber ? `${t.customer.invoice}: ${entry.invoiceNumber} · ` : ''}
-                                        {entry.type === 'sale' ? (
-                                          <>
-                                            {t.customer.saleProducts}: {getSaleProductsLabel(entry)} · {t.customer.totalPurchase} {formatAmount(entry.totalPurchaseAmount)} · {t.customer.cashPaid} {formatAmount(entry.cashPaid)} · {t.customer.dueCreated} {formatAmount(entry.dueCreated)} · {t.customer.totalOutstandingDue} {formatAmount(entry.totalOutstandingDue)}
-                                          </>
-                                        ) : (
-                                          <>
-                                            {t.customer.paymentAmount} {formatAmount(entry.paymentAmount)} · {t.customer.previousDue} {formatAmount(entry.previousDue)} · {t.customer.remainingDueAfterPayment} {formatAmount(entry.remainingDue)} · 📅 {formatDateTime(entry.paymentDate || entry.createdAt)}
-                                          </>
-                                        )}
-                                      </span>
-                                    </div>
+                                      <div className="history-main">
+                                        <span className="history-badge purchase">
+                                          {entry.type === 'sale'
+                                            ? t.customer.typeSale
+                                            : entry.type === 'return'
+                                              ? (t.returns?.title || 'Return')
+                                              : entry.type === 'opening_due'
+                                                ? 'Opening Balance'
+                                                : t.customer.typePayment}
+                                        </span>
+                                        <span className="history-date">{formatDateTime(getTransactionTimestamp(entry))}</span>
+                                        <span className="history-detail">
+                                          {entry.invoiceNumber ? `${t.customer.invoice}: ${entry.invoiceNumber} · ` : ''}
+                                          {entry.type === 'sale' || entry.type === 'opening_due' ? (
+                                            <>
+                                              {entry.type === 'sale' ? `${t.customer.saleProducts}: ${getSaleProductsLabel(entry)} · ` : ''}
+                                              {t.customer.totalPurchase} {formatAmount(entry.totalPurchaseAmount)} · {t.customer.cashPaid} {formatAmount(entry.cashPaid)} · {t.customer.dueCreated} {formatAmount(entry.dueCreated)} · {t.customer.totalOutstandingDue} {formatAmount(entry.totalOutstandingDue)}
+                                            </>
+                                          ) : entry.type === 'return' ? (
+                                            <>
+                                              {t.returns?.returnAmount || 'Return Amount'}: {formatAmount(entry.totalPurchaseAmount)} · {t.returns?.dueAdjustment || 'Due Adjustment'}: {formatAmount(entry.dueAdjustment)} · {t.returns?.cashRefund || 'Cash Refund'}: {formatAmount(entry.cashRefund ?? entry.cashPaid)} · {t.customer.totalOutstandingDue} {formatAmount(entry.totalOutstandingDue)}
+                                            </>
+                                          ) : (
+                                            <>
+                                              {t.customer.paymentAmount} {formatAmount(entry.paymentAmount)} · {t.customer.previousDue} {formatAmount(entry.previousDue)} · {t.customer.remainingDueAfterPayment} {formatAmount(entry.remainingDue)} · 📅 {formatDateTime(entry.paymentDate || entry.createdAt)}
+                                            </>
+                                          )}
+                                        </span>
+                                      </div>
                                   </div>
                                 ))}
                             </div>

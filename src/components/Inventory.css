@@ -143,6 +143,78 @@
   transform: translateY(-1px);
 }
 
+.expiry-alert-panel {
+  padding: 18px 22px;
+  margin-bottom: 20px;
+  border-left: 4px solid var(--warning);
+}
+
+.expiry-alert-panel.has-expired {
+  border-left-color: var(--danger);
+}
+
+.expiry-alert-panel-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+
+.expiry-alert-panel-header h3 {
+  margin: 0 0 2px 0;
+  font-size: 16px;
+}
+
+.expiry-alert-tabs {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.expiry-alert-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 10px;
+}
+
+.expiry-alert-item {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+  background: var(--bg-card);
+}
+
+.expiry-alert-item.is-expired {
+  border-color: rgba(220, 38, 38, 0.35);
+  background: rgba(220, 38, 38, 0.04);
+}
+
+.expiry-alert-item.is-high-risk {
+  border-color: rgba(245, 158, 11, 0.4);
+  background: rgba(245, 158, 11, 0.05);
+}
+
+.expiry-alert-item-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 13px;
+}
+
+.expiry-alert-item-meta {
+  font-size: 11px;
+  color: var(--text-secondary);
+  margin-top: 3px;
+}
+
 .action-buttons .delete-btn:hover {
   background-color: rgba(220, 38, 38, 0.08);
   border-color: var(--danger);

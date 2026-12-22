@@ -1,23 +1,24 @@
 import React, { useEffect, useState } from 'react';
 import './Login.css';
+import PasswordInput from './PasswordInput.jsx';
 import { isFirebaseConfigured } from '../lib/firebase.js';
 import {
   checkNeedsInitialSetup,
   registerFirstAdmin,
-  signInWithEmail,
+  signInWithCredentials,
 } from '../lib/repositories/usersRepo.js';
 
-const formatFirebaseAuthError = (err) => {
+const formatAuthError = (err) => {
   const code = err?.code || '';
   switch (code) {
     case 'auth/invalid-credential':
     case 'auth/wrong-password':
     case 'auth/user-not-found':
-      return 'Invalid email or password.';
+      return 'Invalid username or password.';
     case 'auth/invalid-email':
-      return 'Please enter a valid email address.';
+      return 'Please enter a valid username or email.';
     case 'auth/email-already-in-use':
-      return 'This email is already registered.';
+      return 'This username/email is already registered.';
     case 'auth/weak-password':
       return 'Password must be at least 6 characters.';
     case 'auth/too-many-requests':
@@ -30,7 +31,7 @@ const formatFirebaseAuthError = (err) => {
 export default function Login({ onLoginSuccess, externalError = '', t }) {
   const [mode, setMode] = useState('signin'); // 'signin' | 'setup'
   const [name, setName] = useState('');
-  const [email, setEmail] = useState('');
+  const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -57,48 +58,42 @@ export default function Login({ onLoginSuccess, externalError = '', t }) {
     setTimeout(() => setIsShaking(false), 500);
   };
 
-  const handleLocalPreviewSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
     setError('');
     setIsShaking(false);
 
-    const trimmedPassword = password.trim();
-    if (trimmedPassword === 'admin') {
-      onLoginSuccess('Admin');
-    } else if (trimmedPassword === 'staff') {
-      onLoginSuccess('Staff');
-    } else {
-      triggerShake(t.login.error);
-    }
-  };
-
-  const handleFirebaseSubmit = async (e) => {
-    e.preventDefault();
-    setError('');
-    setIsShaking(false);
-
-    if (!email.trim() || !password) {
-      triggerShake('Please enter both email and password.');
+    if (!username.trim() || !password) {
+      triggerShake('Please enter both username and password.');
       return;
     }
 
     setIsSubmitting(true);
     try {
-      if (mode === 'setup') {
+      if (isFirebaseConfigured && mode === 'setup') {
         if (!name.trim()) {
           triggerShake('Please enter the Admin name.');
           setIsSubmitting(false);
           return;
         }
-        await registerFirstAdmin({ name, email, password });
+        await registerFirstAdmin({ name, username, password });
       } else {
-        await signInWithEmail(email, password);
+        const session = await signInWithCredentials(username, password);
+        if (!isFirebaseConfigured) {
+          onLoginSuccess(session);
+        }
       }
     } catch (err) {
-      triggerShake(formatFirebaseAuthError(err));
+      triggerShake(formatAuthError(err));
     } finally {
       setIsSubmitting(false);
     }
+  };
+
+  const fillCredentials = (u, p) => {
+    setUsername(u);
+    setPassword(p);
+    setError('');
   };
 
   return (
@@ -110,79 +105,80 @@ export default function Login({ onLoginSuccess, externalError = '', t }) {
           <p className="login-subtitle">{t.login.subtitle}</p>
         </div>
 
+        <form onSubmit={handleSubmit} className="login-form">
+          {isFirebaseConfigured && mode === 'setup' && (
+            <div className="form-group">
+              <label className="form-label" htmlFor="loginName">Admin Name</label>
+              <input
+                type="text"
+                id="loginName"
+                required
+                placeholder="e.g. Owner Name"
+                className="form-control"
+                value={name}
+                onChange={(e) => {
+                  setName(e.target.value);
+                  if (error) setError('');
+                }}
+              />
+            </div>
+          )}
+
+          <div className="form-group">
+            <label className="form-label" htmlFor="loginUsername">
+              {t.login.usernameLabel || 'Username'}
+            </label>
+            <input
+              type="text"
+              id="loginUsername"
+              required
+              autoComplete="username"
+              placeholder={t.login.usernamePlaceholder || 'Enter username (e.g. admin or staff)'}
+              className={`form-control ${error ? 'input-error' : ''}`}
+              value={username}
+              onChange={(e) => {
+                setUsername(e.target.value);
+                if (error) setError('');
+              }}
+            />
+          </div>
+
+          <div className="form-group">
+            <label className="form-label" htmlFor="loginPass">{t.login.passwordLabel}</label>
+            <PasswordInput
+              id="loginPass"
+              required
+              autoComplete={mode === 'setup' ? 'new-password' : 'current-password'}
+              placeholder={t.login.placeholder}
+              className={`form-control ${error ? 'input-error' : ''}`}
+              value={password}
+              onChange={(e) => {
+                setPassword(e.target.value);
+                if (error) setError('');
+              }}
+            />
+          </div>
+
+          {error && <span className="login-error-text">{error}</span>}
+
+          <button type="submit" className="btn btn-primary login-submit-btn" disabled={isSubmitting}>
+            {isSubmitting
+              ? 'Please wait...'
+              : isFirebaseConfigured && mode === 'setup'
+              ? 'Create First Admin Account →'
+              : t.login.login}
+          </button>
+        </form>
+
         {isFirebaseConfigured ? (
           <>
-            <form onSubmit={handleFirebaseSubmit} className="login-form">
-              {mode === 'setup' && (
-                <div className="form-group">
-                  <label className="form-label" htmlFor="loginName">Admin Name</label>
-                  <input
-                    type="text"
-                    id="loginName"
-                    required
-                    placeholder="e.g. Owner Name"
-                    className="form-control"
-                    value={name}
-                    onChange={(e) => {
-                      setName(e.target.value);
-                      if (error) setError('');
-                    }}
-                  />
-                </div>
-              )}
-
-              <div className="form-group">
-                <label className="form-label" htmlFor="loginEmail">Email Address</label>
-                <input
-                  type="email"
-                  id="loginEmail"
-                  required
-                  autoComplete="email"
-                  placeholder="name@pharmacy.com"
-                  className={`form-control ${error ? 'input-error' : ''}`}
-                  value={email}
-                  onChange={(e) => {
-                    setEmail(e.target.value);
-                    if (error) setError('');
-                  }}
-                />
-              </div>
-
-              <div className="form-group">
-                <label className="form-label" htmlFor="loginPass">{t.login.passwordLabel}</label>
-                <input
-                  type="password"
-                  id="loginPass"
-                  required
-                  autoComplete={mode === 'setup' ? 'new-password' : 'current-password'}
-                  placeholder="••••••••"
-                  className={`form-control ${error ? 'input-error' : ''}`}
-                  value={password}
-                  onChange={(e) => {
-                    setPassword(e.target.value);
-                    if (error) setError('');
-                  }}
-                />
-              </div>
-
-              {error && <span className="login-error-text">{error}</span>}
-
-              <button type="submit" className="btn btn-primary login-submit-btn" disabled={isSubmitting}>
-                {isSubmitting
-                  ? 'Please wait...'
-                  : mode === 'setup'
-                  ? 'Create First Admin Account →'
-                  : t.login.login}
-              </button>
-            </form>
-
             <div className="demo-credentials-box">
               <h4>{mode === 'setup' ? 'First-Time Pharmacy Setup' : 'Multi-Device Cloud Sync Active'}</h4>
               <ul>
                 <li>
                   {mode === 'setup'
                     ? 'Create the first Admin account. Afterward, sign in from the PC or any phone and add Staff accounts inside the app.'
-                    : 'Sign in with your Admin or Staff email & password from the counter PC or any phone.'}
+                    : 'Sign in with your Admin or Staff username & password from the counter PC or any phone.'}
                 </li>
                 {(needsInitialSetup || mode === 'setup') && (
                   <li style={{ marginTop: '6px' }}>
@@ -207,36 +203,39 @@ export default function Login({ onLoginSuccess, externalError = '', t }) {
           </>
         ) : (
           <>
-            <form onSubmit={handleLocalPreviewSubmit} className="login-form">
-              <div className="form-group">
-                <label className="form-label" htmlFor="loginPass">{t.login.passwordLabel}</label>
-                <input
-                  type="password"
-                  id="loginPass"
-                  required
-                  placeholder={t.login.placeholder}
-                  className={`form-control ${error ? 'input-error' : ''}`}
-                  value={password}
-                  onChange={(e) => {
-                    setPassword(e.target.value);
-                    if (error) setError('');
-                  }}
-                />
-              </div>
-
-              {error && <span className="login-error-text">{error}</span>}
-
-              <button type="submit" className="btn btn-primary login-submit-btn">
-                {t.login.login}
-              </button>
-            </form>
-
             <div className="demo-credentials-box">
-              <h4>Local Preview Mode (Firebase not configured in .env)</h4>
+              <h4>{t.login.demoTitle}</h4>
               <ul>
-                <li>{t.login.demoAdmin}</li>
-                <li>{t.login.demoStaff}</li>
-                <li>Add Firebase keys from <code>.env.example</code> to <code>.env</code> to sync across PC &amp; phones.</li>
+                <li className="credential-row">
+                  <div className="credential-meta">
+                    <span className="credential-role-label">🛡️ Admin Login (Full Access)</span>
+                    <span>
+                      Username: <code>admin</code> &bull; Password: <code>admin123</code>
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm credential-fill-btn"
+                    onClick={() => fillCredentials('admin', 'admin123')}
+                  >
+                    Use
+                  </button>
+                </li>
+                <li className="credential-row">
+                  <div className="credential-meta">
+                    <span className="credential-role-label">🧑‍⚕️ Staff Login (POS &amp; Search)</span>
+                    <span>
+                      Username: <code>staff</code> &bull; Password: <code>staff123</code>
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm credential-fill-btn"
+                    onClick={() => fillCredentials('staff', 'staff123')}
+                  >
+                    Use
+                  </button>
+                </li>
               </ul>
             </div>
 
