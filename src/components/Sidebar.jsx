@@ -11,7 +11,8 @@ export default function Sidebar({ activeTab, setActiveTab, currentRole, isOpen =
     { id: 'inventory', name: t.sidebar.inventory, icon: '📦', adminOnly: false },
     { id: 'companies', name: t.sidebar.companies, icon: '🏭', adminOnly: false },
     { id: 'reports', name: t.sidebar.reports, icon: '📈', adminOnly: true },
-    { id: 'users', name: t.sidebar.users || 'Staff & Users', icon: '🔐', adminOnly: true }
+    { id: 'users', name: t.sidebar.users || 'Staff & Users', icon: '🔐', adminOnly: true },
+    { id: 'settings', name: t.sidebar.settings || 'Settings', icon: '⚙️', adminOnly: true }
   ];
 
   return (

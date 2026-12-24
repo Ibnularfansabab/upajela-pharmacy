@@ -29,10 +29,18 @@ service cloud.firestore {
       allow update, delete: if false;
     }
 
+    // Admin login username alias lookup (allows Admin to rename username safely)
+    match /settings/admin_login {
+      allow get: if true;
+      allow list: if false;
+      allow create, update: if isAdmin();
+      allow delete: if false;
+    }
+
     // Shared settings such as shop_balance
     match /settings/{docId} {
       allow read, create, update: if isActiveUser() && docId == 'shop_balance';
-      allow read, create, update, delete: if isAdmin() && docId != 'bootstrap';
+      allow read, create, update, delete: if isAdmin() && docId != 'bootstrap' && docId != 'admin_login';
     }
 
     // User roles & profiles (single default Admin; Admin can only create/manage Staff accounts)

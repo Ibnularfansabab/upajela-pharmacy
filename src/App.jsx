@@ -10,6 +10,7 @@ import CustomerPanel from './components/CustomerPanel';
 import CompanyPanel from './components/CompanyPanel';
 import Returns from './components/Returns';
 import UsersPanel from './components/UsersPanel';
+import Settings from './components/Settings';
 import Toast from './components/Toast';
 import { translations } from './utils/translations';
 import { formatDateOnly } from './utils/dateUtils';
@@ -570,7 +571,10 @@ function App() {
 
   // Redirect Staff away from Admin-only tabs
   useEffect(() => {
-    if (currentRole === 'Staff' && (activeTab === 'reports' || activeTab === 'users')) {
+    if (
+      currentRole === 'Staff' &&
+      (activeTab === 'reports' || activeTab === 'users' || activeTab === 'settings')
+    ) {
       setActiveTab('dashboard');
     }
   }, [currentRole, activeTab]);
@@ -1917,6 +1921,33 @@ function App() {
       case 'users':
         return currentRole === 'Admin'
           ? <UsersPanel currentUser={currentUser} notify={notify} onBack={goToDashboard} t={t} />
+          : (
+            <div className="page-container fade-in">
+              <div className="glass-card access-denied-card">
+                <span className="denied-icon">🔒</span>
+                <h2>{t.reports.accessDeniedTitle}</h2>
+                <p>{t.reports.accessDeniedDesc}</p>
+                <button type="button" className="btn btn-secondary" style={{ marginTop: '12px' }} onClick={goToDashboard}>
+                  {t.common?.back || '← Back'}
+                </button>
+              </div>
+            </div>
+          );
+      case 'settings':
+        return currentRole === 'Admin'
+          ? (
+            <Settings
+              currentUser={currentUser}
+              onCredentialsUpdated={(updated) => {
+                if (updated) {
+                  setCurrentUser((prev) => ({ ...(prev || {}), ...updated }));
+                }
+              }}
+              notify={notify}
+              onBack={goToDashboard}
+              t={t}
+            />
+          )
           : (
             <div className="page-container fade-in">
               <div className="glass-card access-denied-card">

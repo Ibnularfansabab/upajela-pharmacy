@@ -1,13 +1,17 @@
 import {
   createUserWithEmailAndPassword,
+  EmailAuthProvider,
   onAuthStateChanged,
+  reauthenticateWithCredential,
   signInWithEmailAndPassword,
   signOut,
+  updatePassword,
 } from 'firebase/auth';
 import {
   collection,
   doc,
   getDoc,
+  getDocs,
   onSnapshot,
   runTransaction,
   setDoc,
@@ -287,7 +291,35 @@ export async function signInWithCredentials(usernameOrEmail, password) {
     return authenticateLocalUser(usernameOrEmail, password);
   }
 
-  const email = toLoginEmail(usernameOrEmail);
+  const rawInput = String(usernameOrEmail || '').trim().toLowerCase();
+  const cleanInput = rawInput.includes('@')
+    ? rawInput
+    : rawInput.replace(/[^a-z0-9._-]/g, '');
+
+  let email = toLoginEmail(usernameOrEmail);
+
+  try {
+    const adminLoginSnap = await getDoc(doc(db, 'settings', 'admin_login'));
+    if (adminLoginSnap.exists()) {
+      const adminAlias = adminLoginSnap.data() || {};
+      const activeAdminUsername = String(adminAlias.username || '').trim().toLowerCase();
+      const activeAdminEmail = String(adminAlias.authEmail || DEFAULT_ADMIN_EMAIL).trim().toLowerCase();
+      if (cleanInput && (cleanInput === activeAdminUsername || rawInput === activeAdminEmail)) {
+        email = activeAdminEmail;
+      } else if (
+        cleanInput === DEFAULT_ADMIN_USERNAME &&
+        activeAdminUsername &&
+        activeAdminUsername !== DEFAULT_ADMIN_USERNAME
+      ) {
+        throw new Error('Invalid username or password.');
+      }
+    }
+  } catch (lookupErr) {
+    if (lookupErr?.message === 'Invalid username or password.') {
+      throw lookupErr;
+    }
+  }
+
   try {
     const cred = await signInWithEmailAndPassword(auth, email, password);
     return cred.user;
@@ -343,6 +375,14 @@ export async function createPharmacyUser({ name, username, password, role = 'Sta
     return profile;
   }
 
+  const usersSnap = await getDocs(collection(db, 'users'));
+  const usernameTaken = usersSnap.docs.some(
+    (d) => String(d.data()?.username || '').trim().toLowerCase() === cleanUsername
+  );
+  if (usernameTaken) {
+    throw new Error('This username already exists.');
+  }
+
   const email = toLoginEmail(username);
   const secondaryAuth = await getSecondaryAuth();
   const cred = await createUserWithEmailAndPassword(secondaryAuth, email, password);
@@ -361,6 +401,111 @@ export async function createPharmacyUser({ name, username, password, role = 'Sta
 
   await setDoc(doc(db, 'users', newUid), cleanForFirestore(profile));
   return profile;
+}
+
+export async function updateAdminCredentials({ uid, currentPassword, newUsername, newPassword = '' }) {
+  const cleanRaw = String(newUsername || '').trim().toLowerCase();
+  if (!/^[a-z0-9._-]{3,32}$/.test(cleanRaw)) {
+    throw new Error('Username must be 3-32 characters (letters, numbers, dot, underscore, or hyphen).');
+  }
+  if (!currentPassword) {
+    throw new Error('Please enter your current password to save changes.');
+  }
+  if (newPassword && newPassword.length < 6) {
+    throw new Error('New password must be at least 6 characters.');
+  }
+
+  if (!isFirebaseConfigured) {
+    const users = getLocalUsers();
+    const adminUser = users.find((u) => (uid ? u.uid === uid : u.role === 'Admin'));
+    if (!adminUser || adminUser.role !== 'Admin') {
+      throw new Error('Admin account not found.');
+    }
+    if (adminUser.password !== currentPassword) {
+      throw new Error('Current password is incorrect.');
+    }
+    const duplicate = users.some(
+      (u) => u.uid !== adminUser.uid && String(u.username || '').trim().toLowerCase() === cleanRaw
+    );
+    if (duplicate) {
+      throw new Error('This username is already in use by another account.');
+    }
+
+    const updatedUser = {
+      ...adminUser,
+      username: cleanRaw,
+      password: newPassword || adminUser.password,
+      updatedAt: new Date().toISOString(),
+    };
+    const nextUsers = users.map((u) => (u.uid === adminUser.uid ? updatedUser : u));
+    writeLocal(LOCAL_USERS_KEY, nextUsers);
+    notifyLocalUsers(nextUsers);
+
+    const updatedSession = {
+      uid: updatedUser.uid,
+      username: updatedUser.username,
+      email: `${updatedUser.username}@${INTERNAL_DOMAIN}`,
+      name: updatedUser.name || updatedUser.username,
+      role: 'Admin',
+      isLocalPreview: true,
+    };
+    writeLocal(LOCAL_SESSION_KEY, updatedSession);
+    return updatedSession;
+  }
+
+  const firebaseUser = auth.currentUser;
+  if (!firebaseUser) {
+    throw new Error('No active authenticated Admin session.');
+  }
+
+  try {
+    const credential = EmailAuthProvider.credential(firebaseUser.email, currentPassword);
+    await reauthenticateWithCredential(firebaseUser, credential);
+  } catch (err) {
+    const code = err?.code || '';
+    if (code === 'auth/wrong-password' || code === 'auth/invalid-credential') {
+      throw new Error('Current password is incorrect.');
+    }
+    throw err;
+  }
+
+  const usersSnap = await getDocs(collection(db, 'users'));
+  const duplicate = usersSnap.docs.some(
+    (d) => d.id !== firebaseUser.uid && String(d.data()?.username || '').trim().toLowerCase() === cleanRaw
+  );
+  if (duplicate) {
+    throw new Error('This username is already in use by another account.');
+  }
+
+  if (newPassword) {
+    await updatePassword(firebaseUser, newPassword);
+  }
+
+  const nowIso = new Date().toISOString();
+  await Promise.all([
+    setDoc(
+      doc(db, 'users', firebaseUser.uid),
+      cleanForFirestore({ username: cleanRaw, updatedAt: nowIso }),
+      { merge: true }
+    ),
+    setDoc(
+      doc(db, 'settings', 'admin_login'),
+      cleanForFirestore({
+        username: cleanRaw,
+        authEmail: firebaseUser.email,
+        adminUid: firebaseUser.uid,
+        updatedAt: nowIso,
+      })
+    ),
+  ]);
+
+  return {
+    uid: firebaseUser.uid,
+    username: cleanRaw,
+    email: firebaseUser.email || '',
+    name: firebaseUser.displayName || cleanRaw,
+    role: 'Admin',
+  };
 }
 
 export function subscribePharmacyUsers(onData, onError) {
