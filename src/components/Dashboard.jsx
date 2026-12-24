@@ -1,10 +1,8 @@
 import React, { useState } from 'react';
 import './Dashboard.css';
-import ConfirmDialog from './ConfirmDialog';
 import { getMedicineTotalStock, getMedicineExpirySummary } from '../utils/inventoryBatchUtils';
 
-export default function Dashboard({ medicines, transactions, currentRole, setActiveTab, setInventoryFilter, onLoadDemoData, t }) {
-  const [showDemoConfirm, setShowDemoConfirm] = useState(false);
+export default function Dashboard({ medicines, transactions, currentRole, setActiveTab, setInventoryFilter, t }) {
   const [expiryAlertTab, setExpiryAlertTab] = useState('all'); // 'all' | 'high_risk' | 'expired'
 
   const safeTransactions = Array.isArray(transactions) ? transactions : [];
@@ -51,20 +49,9 @@ export default function Dashboard({ medicines, transactions, currentRole, setAct
 
   return (
     <div className="page-container fade-in">
-      <div className="dashboard-welcome" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '16px', flexWrap: 'wrap' }}>
-        <div>
-          <h2>{t.dashboard.welcomeAdmin}</h2>
-          <p className="welcome-text">{t.dashboard.intro}</p>
-        </div>
-        {currentRole === 'Admin' && onLoadDemoData && (
-          <button
-            type="button"
-            className="btn btn-secondary btn-sm"
-            onClick={() => setShowDemoConfirm(true)}
-          >
-            🌱 Load Demo Data
-          </button>
-        )}
+      <div className="dashboard-welcome">
+        <h2>{t.dashboard.welcomeAdmin}</h2>
+        <p className="welcome-text">{t.dashboard.intro}</p>
       </div>
 
       {/* KPI Cards Grid */}
@@ -358,20 +345,6 @@ export default function Dashboard({ medicines, transactions, currentRole, setAct
           </div>
         )}
       </div>
-
-      <ConfirmDialog
-        open={showDemoConfirm}
-        title="Load Demo Data"
-        message="This will populate sample medicines, companies, customers, sales transactions, and returns. Continue?"
-        confirmLabel="Load Demo Data"
-        cancelLabel={t.common?.cancel || 'Cancel'}
-        onConfirm={() => {
-          setShowDemoConfirm(false);
-          onLoadDemoData?.();
-        }}
-        onCancel={() => setShowDemoConfirm(false)}
-        t={t}
-      />
     </div>
   );
 }

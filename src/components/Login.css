@@ -164,39 +164,6 @@
   animation: loginShake 0.4s ease-in-out;
 }
 
-/* Demo Credentials Info */
-.demo-credentials-box {
-  background-color: var(--bg-secondary);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  padding: 14px 16px;
-}
-
-.demo-credentials-box h4 {
-  font-size: 12px;
-  color: var(--accent-hover);
-  margin-bottom: 6px;
-}
-
-.demo-credentials-box ul {
-  list-style: none;
-  font-size: 11px;
-  color: var(--text-secondary);
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.demo-credentials-box code {
-  background-color: var(--bg-card);
-  padding: 1px 4px;
-  border-radius: 4px;
-  font-family: monospace;
-  color: var(--text-primary);
-  border: 1px solid var(--border);
-  font-weight: bold;
-}
-
 .login-footer {
   text-align: center;
   font-size: 11px;

@@ -58,7 +58,6 @@ import {
   subscribeAuthSession,
 } from './lib/repositories/usersRepo.js';
 import { isFirebaseConfigured } from './lib/firebase.js';
-import { pushDemoData, seedLocalDemoDataIfEmpty } from './utils/demoSeedData.js';
 import { addInventoryHistoryRecord, addCompanyHistoryRecord } from './utils/historyUtils';
 import { addMedicineHistoryRecord } from './utils/medicineHistoryUtils';
 import './App.css';
@@ -540,10 +539,6 @@ function App() {
       setReturns([]);
       setShopBalance(0);
       return undefined;
-    }
-
-    if (!isFirebaseConfigured) {
-      seedLocalDemoDataIfEmpty();
     }
 
     const unsubs = [
@@ -1798,16 +1793,6 @@ function App() {
     }
   };
 
-  const handleLoadDemoData = async () => {
-    try {
-      await pushDemoData();
-      notify('Sample pharmacy demo data loaded successfully.', 'success');
-    } catch (error) {
-      console.error('Failed to load demo data:', error);
-      notify(error?.message || 'Failed to load demo data.', 'error');
-    }
-  };
-
   const t = translations[language];
 
   const renderActiveView = () => {
@@ -1820,7 +1805,6 @@ function App() {
             currentRole={currentRole}
             setActiveTab={setActiveTab}
             setInventoryFilter={setInventoryFilter}
-            onLoadDemoData={handleLoadDemoData}
             language={language}
             t={t}
           />
