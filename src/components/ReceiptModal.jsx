@@ -62,9 +62,7 @@ export default function ReceiptModal({ transaction, onClose, t }) {
             <div><strong>{text.invoiceId}</strong> {transaction.id}</div>
             <div><strong>{text.date}</strong> {formatDate(transaction.timestamp)}</div>
             <div><strong>{text.cashier}</strong> {transaction.salesperson}</div>
-            {transaction.customer?.name && (
-              <div><strong>{text.customerName}</strong> {transaction.customer.name}</div>
-            )}
+            <div><strong>{text.customerName}</strong> {transaction.customer?.name || 'Walk-in Customer'}</div>
             {transaction.customer?.phone && (
               <div><strong>{text.phone}</strong> {transaction.customer.phone}</div>
             )}

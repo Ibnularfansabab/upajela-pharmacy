@@ -517,6 +517,47 @@
   margin-top: 6px;
 }
 
+.customer-mode-pills {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.customer-mode-pill {
+  border: 1px solid var(--border);
+  background: var(--bg-secondary);
+  color: var(--text-secondary);
+  border-radius: var(--radius-sm);
+  padding: 7px 8px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  text-align: center;
+  transition: all var(--transition-fast);
+}
+
+.customer-mode-pill:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--text-primary);
+}
+
+.customer-mode-pill.active {
+  background: var(--accent-light);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.customer-mode-pill:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.walkin-hint {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
 .customer-pos-form input {
   width: 100%;
   padding: 6px 10px;

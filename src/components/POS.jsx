@@ -33,7 +33,11 @@ export default function POS({ medicines, onCompleteSale, onAddCustomer, customer
     phone: '',
     address: ''
   });
-  const [customerMode, setCustomerMode] = useState('existing');
+  const [walkinForm, setWalkinForm] = useState({
+    name: '',
+    phone: ''
+  });
+  const [customerMode, setCustomerMode] = useState('existing'); // 'walkin' | 'existing' | 'new'
   const [isProcessing, setIsProcessing] = useState(false);
   const [checkoutError, setCheckoutError] = useState('');
   const [showBackConfirm, setShowBackConfirm] = useState(false);
@@ -205,9 +209,14 @@ export default function POS({ medicines, onCompleteSale, onAddCustomer, customer
   const changeGiven = Number(Math.max(0, rawPaymentEntered - total).toFixed(2));
   const cleanNewCustomerPhone = customerForm.phone.trim();
   const isNewCustomerPhoneValid = BD_PHONE_REGEX.test(cleanNewCustomerPhone);
-  const customerReady = customerMode === 'new'
-    ? Boolean(customerForm.name.trim() && isNewCustomerPhoneValid && customerForm.address.trim())
-    : Boolean(selectedCustomerId);
+  const cleanWalkinName = walkinForm.name.trim();
+  const cleanWalkinPhone = walkinForm.phone.trim();
+  const isWalkinPhoneValid = cleanWalkinPhone === '' || BD_PHONE_REGEX.test(cleanWalkinPhone);
+  const customerReady = customerMode === 'walkin'
+    ? (isWalkinPhoneValid && remainingDue === 0)
+    : customerMode === 'new'
+      ? Boolean(customerForm.name.trim() && isNewCustomerPhoneValid && customerForm.address.trim())
+      : Boolean(selectedCustomerId);
 
   // Checkout submission
   const handleCheckout = async (e) => {
@@ -226,7 +235,16 @@ export default function POS({ medicines, onCompleteSale, onAddCustomer, customer
       setCheckoutError('One or more items exceed available live stock. Please adjust cart quantities.');
       return;
     }
-    if (customerMode === 'new') {
+    if (customerMode === 'walkin') {
+      if (!isWalkinPhoneValid) {
+        setCheckoutError('Optional mobile number must be 11 digits starting with 01 (e.g. 01712345678).');
+        return;
+      }
+      if (remainingDue > 0) {
+        setCheckoutError('Walk-in / Random customer sales must be paid in full. Click "Full Cash" or choose Existing / New Customer for due sales.');
+        return;
+      }
+    } else if (customerMode === 'new') {
       if (!customerForm.name.trim() || !cleanNewCustomerPhone || !customerForm.address.trim()) {
         setCheckoutError(t.pos?.newCustomerRequired || 'Please fill in Customer Name, Phone, and Address.');
         return;
@@ -240,7 +258,7 @@ export default function POS({ medicines, onCompleteSale, onAddCustomer, customer
         return;
       }
     } else if (!selectedCustomerId) {
-      setCheckoutError('Please select a customer (or add a new customer) before generating a receipt.');
+      setCheckoutError('Please select a customer, choose Walk-in / Random, or add a new customer before generating a receipt.');
       return;
     }
 
@@ -253,10 +271,18 @@ export default function POS({ medicines, onCompleteSale, onAddCustomer, customer
 
     try {
       let customerInfo = null;
-      let customerId = selectedCustomerId;
+      let customerId = customerMode === 'walkin' ? null : selectedCustomerId;
       let newlyCreatedCustomer = null;
 
-      if (customerMode === 'new' && customerForm.name.trim() && isNewCustomerPhoneValid && customerForm.address.trim()) {
+      if (customerMode === 'walkin') {
+        customerInfo = {
+          id: null,
+          name: cleanWalkinName || 'Walk-in Customer',
+          phone: cleanWalkinPhone,
+          isWalkIn: true,
+        };
+        customerId = null;
+      } else if (customerMode === 'new' && customerForm.name.trim() && isNewCustomerPhoneValid && customerForm.address.trim()) {
         const newCustomer = {
           id: `CUST-${Date.now().toString().slice(-4)}-${Math.floor(10 + Math.random() * 90)}`,
           name: customerForm.name.trim(),
@@ -370,6 +396,7 @@ export default function POS({ medicines, onCompleteSale, onAddCustomer, customer
     setSelectedCustomerId('');
     setCustomerMode('existing');
     setCustomerForm({ name: '', phone: '', address: '' });
+    setWalkinForm({ name: '', phone: '' });
     setPurchaseDateMode('auto');
     setManualPurchaseDate(toLocalDateTimeInput());
     setCheckoutError('');
@@ -394,6 +421,7 @@ export default function POS({ medicines, onCompleteSale, onAddCustomer, customer
     setSelectedCustomerId('');
     setCustomerMode('existing');
     setCustomerForm({ name: '', phone: '', address: '' });
+    setWalkinForm({ name: '', phone: '' });
     setPurchaseDateMode('auto');
     setManualPurchaseDate(toLocalDateTimeInput());
     setCheckoutError('');
@@ -740,21 +768,78 @@ export default function POS({ medicines, onCompleteSale, onAddCustomer, customer
               </div>
             )}
 
-            <div className="summary-row form-row">
-              <span>{t.pos.customer} *</span>
-              <select
-                className="form-control"
-                value={customerMode}
-                onChange={(e) => {
-                  setCheckoutError('');
-                  setCustomerMode(e.target.value);
-                }}
-                disabled={cart.length === 0}
-              >
-                <option value="existing">{t.pos.existingCustomer}</option>
-                <option value="new">{t.pos.newCustomer}</option>
-              </select>
+            <div>
+              <span style={{ fontSize: '13px', color: 'var(--text-secondary)', fontWeight: 500 }}>
+                {t.pos.customer} *
+              </span>
+              <div className="customer-mode-pills" role="group" aria-label="Customer billing mode">
+                <button
+                  type="button"
+                  className={`customer-mode-pill ${customerMode === 'walkin' ? 'active' : ''}`}
+                  onClick={() => {
+                    setCheckoutError('');
+                    setCustomerMode('walkin');
+                  }}
+                >
+                  🚶 Walk-in / Quick
+                </button>
+                <button
+                  type="button"
+                  className={`customer-mode-pill ${customerMode === 'existing' ? 'active' : ''}`}
+                  onClick={() => {
+                    setCheckoutError('');
+                    setCustomerMode('existing');
+                  }}
+                >
+                  👤 {t.pos.existingCustomer}
+                </button>
+                <button
+                  type="button"
+                  className={`customer-mode-pill ${customerMode === 'new' ? 'active' : ''}`}
+                  onClick={() => {
+                    setCheckoutError('');
+                    setCustomerMode('new');
+                  }}
+                >
+                  ➕ {t.pos.newCustomer}
+                </button>
+              </div>
             </div>
+
+            {customerMode === 'walkin' && (
+              <div className="customer-pos-form">
+                <span className="walkin-hint">
+                  No name or phone required. Optionally enter name and/or 11-digit mobile for the receipt (Full Cash required).
+                </span>
+                <input
+                  className="form-control"
+                  placeholder="Customer name (Optional)"
+                  value={walkinForm.name}
+                  onChange={(e) => {
+                    setCheckoutError('');
+                    setWalkinForm({ ...walkinForm, name: e.target.value });
+                  }}
+                />
+                <input
+                  type="tel"
+                  inputMode="numeric"
+                  maxLength={11}
+                  className="form-control"
+                  placeholder="Mobile number (Optional, 11 digits 01...)"
+                  value={walkinForm.phone}
+                  onChange={(e) => {
+                    const digits = e.target.value.replace(/\D/g, '').slice(0, 11);
+                    setCheckoutError('');
+                    setWalkinForm({ ...walkinForm, phone: digits });
+                  }}
+                />
+                {walkinForm.phone.length > 0 && !isWalkinPhoneValid && (
+                  <span style={{ fontSize: '11px', color: 'var(--danger)', fontWeight: 600 }}>
+                    Optional mobile number must be 11 digits starting with 01 (e.g. 01712345678).
+                  </span>
+                )}
+              </div>
+            )}
 
             {customerMode === 'existing' && (
               <div className="summary-row form-row">
@@ -833,7 +918,11 @@ export default function POS({ medicines, onCompleteSale, onAddCustomer, customer
           </button>
           {cart.length > 0 && !customerReady && !checkoutError && (
             <div style={{ color: 'var(--text-muted)', fontSize: '12px', marginTop: '6px' }}>
-              Select an existing customer or fill in new customer details (with an 11-digit 01... mobile number) to generate receipt.
+              {customerMode === 'walkin'
+                ? (!isWalkinPhoneValid
+                  ? 'Optional mobile number must be 11 digits starting with 01.'
+                  : 'Walk-in / Quick sale requires Full Cash payment (click "Full Cash" above).')
+                : 'Select an existing customer, fill in new customer details, or switch to Walk-in / Quick Sale to generate receipt.'}
             </div>
           )}
           {checkoutError && (
