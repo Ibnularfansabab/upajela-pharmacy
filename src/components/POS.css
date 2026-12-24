@@ -616,3 +616,51 @@
 .animate-fade {
   animation: fadeIn 0.2s ease forwards;
 }
+
+@media (max-width: 576px) {
+  .catalog-card,
+  .cart-card {
+    padding: 14px;
+  }
+
+  .search-med-item,
+  .cart-item-row {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+  }
+
+  .med-status-action,
+  .cart-item-controls {
+    justify-content: space-between;
+    width: 100%;
+    gap: 10px;
+  }
+
+  .med-price-stock {
+    align-items: flex-start;
+  }
+
+  .customer-mode-pills {
+    grid-template-columns: 1fr;
+  }
+
+  .summary-row {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .billing-date-input {
+    width: 100%;
+  }
+
+  .billing-date-note {
+    max-width: none;
+  }
+
+  .cash-input-actions {
+    width: 100%;
+    justify-content: flex-end;
+    flex-wrap: wrap;
+  }
+}

@@ -1,10 +1,21 @@
 import React from 'react';
 import './Header.css';
 
-export default function Header({ currentRole, onLogout, language, setLanguage, t }) {
+export default function Header({ currentRole, onLogout, onToggleMenu, isMenuOpen = false, language, setLanguage, t }) {
   return (
     <header className="app-header">
       <div className="header-logo">
+        {onToggleMenu && (
+          <button
+            type="button"
+            className="mobile-menu-btn"
+            onClick={onToggleMenu}
+            aria-label="Toggle navigation menu"
+            aria-expanded={isMenuOpen}
+          >
+            ☰
+          </button>
+        )}
         <span className="medical-cross">✚</span>
         <div className="header-brand">
           <h1>{t.header.title}</h1>

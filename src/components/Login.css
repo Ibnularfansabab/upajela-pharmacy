@@ -68,6 +68,10 @@
   gap: 16px;
 }
 
+.login-form .form-group {
+  margin-bottom: 0;
+}
+
 .password-input-wrapper {
   position: relative;
   display: flex;
@@ -75,17 +79,19 @@
 }
 
 .password-input-wrapper .form-control {
-  padding-right: 42px;
+  padding-right: 44px;
 }
 
 .password-toggle-btn {
   position: absolute;
-  right: 10px;
+  right: 6px;
   top: 50%;
   transform: translateY(-50%);
   background: transparent;
   border: none;
-  padding: 4px;
+  min-width: 36px;
+  min-height: 36px;
+  padding: 6px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -197,4 +203,35 @@
   color: var(--text-muted);
   border-top: 1px solid var(--border);
   padding-top: 12px;
+}
+
+@media (max-width: 576px) {
+  .login-page-container {
+    padding: 12px;
+  }
+
+  .login-card {
+    padding: 26px 20px;
+    gap: 18px;
+  }
+
+  .login-logo-cross {
+    width: 50px;
+    height: 50px;
+    font-size: 26px;
+    margin-bottom: 4px;
+  }
+
+  .login-brand h2 {
+    font-size: 20px;
+  }
+
+  .login-subtitle {
+    font-size: 11px;
+    letter-spacing: 0.03em;
+  }
+
+  .login-submit-btn {
+    min-height: 44px;
+  }
 }

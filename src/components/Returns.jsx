@@ -343,10 +343,11 @@ export default function Returns({ transactions, medicines, customers, returns, o
           <div style={{ display: 'grid', gap: '14px' }}>
             <div className="form-group" style={{ marginBottom: 0 }}>
               <label className="form-label">{t.returns?.searchCustomer || 'Search Customer by Name or Mobile'}</label>
-              <div style={{ display: 'flex', gap: '10px' }}>
+              <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
                 <input
                   type="text"
                   className="form-control"
+                  style={{ flex: '1 1 200px', minWidth: 0 }}
                   placeholder={t.returns?.customerPlaceholder || 'Enter customer name or mobile number...'}
                   value={customerSearch}
                   onChange={(e) => handleCustomerSearchChange(e.target.value)}
@@ -360,10 +361,11 @@ export default function Returns({ transactions, medicines, customers, returns, o
 
             <div className="form-group" style={{ marginBottom: 0 }}>
               <label className="form-label">{t.returns?.searchInvoice || 'Search by Invoice Number (Walk-in / Any Sale)'}</label>
-              <div style={{ display: 'flex', gap: '10px' }}>
+              <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
                 <input
                   type="text"
                   className="form-control"
+                  style={{ flex: '1 1 200px', minWidth: 0 }}
                   placeholder={t.returns?.invoicePlaceholder || 'Enter invoice number (e.g. TX-1234)'}
                   value={invoiceSearch}
                   onChange={(e) => {
@@ -493,7 +495,7 @@ export default function Returns({ transactions, medicines, customers, returns, o
 
         {selectedTransaction && (
           <div style={{ marginTop: '20px' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: '12px', marginBottom: '16px' }}>
               <div>
                 <strong>{t.returns?.invoice || 'Invoice'}:</strong> {selectedTransaction.id}
                 <br />
@@ -546,54 +548,56 @@ export default function Returns({ transactions, medicines, customers, returns, o
               }
               return null;
             })()}
-            <table style={{ width: '100%', borderCollapse: 'collapse', marginBottom: '16px' }}>
-              <thead>
-                <tr style={{ borderBottom: '2px solid var(--border)' }}>
-                  <th style={{ textAlign: 'left', padding: '8px' }}>{t.returns?.medicine || 'Medicine'}</th>
-                  <th style={{ textAlign: 'left', padding: '8px' }}>{t.returns?.batch || 'Batch'}</th>
-                  <th style={{ textAlign: 'center', padding: '8px' }}>{t.returns?.sold || 'Sold'}</th>
-                  <th style={{ textAlign: 'center', padding: '8px' }}>{t.returns?.returnQty || 'Return Qty'}</th>
-                  <th style={{ textAlign: 'center', padding: '8px' }}>Available</th>
-                  <th style={{ textAlign: 'right', padding: '8px' }}>{t.returns?.price || 'Price'}</th>
-                  <th style={{ textAlign: 'right', padding: '8px' }}>{t.returns?.refund || 'Refund'}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {selectedTransaction.items.map(item => {
-                  const returnQty = returnItems[item.id] || 0;
-                  const availableQty = getAvailableReturnQty(item);
-                  const effectiveUnitPrice = getEffectiveUnitPrice(item);
-                  const refund = Number((returnQty * effectiveUnitPrice).toFixed(2));
+            <div className="table-container" style={{ marginBottom: '16px', overflowX: 'auto' }}>
+              <table style={{ width: '100%', minWidth: '620px', borderCollapse: 'collapse' }}>
+                <thead>
+                  <tr style={{ borderBottom: '2px solid var(--border)' }}>
+                    <th style={{ textAlign: 'left', padding: '8px' }}>{t.returns?.medicine || 'Medicine'}</th>
+                    <th style={{ textAlign: 'left', padding: '8px' }}>{t.returns?.batch || 'Batch'}</th>
+                    <th style={{ textAlign: 'center', padding: '8px' }}>{t.returns?.sold || 'Sold'}</th>
+                    <th style={{ textAlign: 'center', padding: '8px' }}>{t.returns?.returnQty || 'Return Qty'}</th>
+                    <th style={{ textAlign: 'center', padding: '8px' }}>Available</th>
+                    <th style={{ textAlign: 'right', padding: '8px' }}>{t.returns?.price || 'Price'}</th>
+                    <th style={{ textAlign: 'right', padding: '8px' }}>{t.returns?.refund || 'Refund'}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {selectedTransaction.items.map(item => {
+                    const returnQty = returnItems[item.id] || 0;
+                    const availableQty = getAvailableReturnQty(item);
+                    const effectiveUnitPrice = getEffectiveUnitPrice(item);
+                    const refund = Number((returnQty * effectiveUnitPrice).toFixed(2));
 
-                  return (
-                    <tr key={item.id} style={{ borderBottom: '1px solid var(--border)' }}>
-                      <td style={{ padding: '10px 8px' }}>
-                        {item.name}
-                      </td>
-                      <td style={{ padding: '10px 8px' }}>{item.batchNo || item.batchNumber}</td>
-                      <td style={{ textAlign: 'center', padding: '10px 8px' }}>{item.quantity}</td>
-                      <td style={{ textAlign: 'center', padding: '10px 8px' }}>
-                        <input
-                          type="number"
-                          min="0"
-                          max={availableQty}
-                          step="1"
-                          inputMode="numeric"
-                          className="form-control"
-                          style={{ width: '80px', textAlign: 'center' }}
-                          value={returnQty}
-                          onChange={(e) => handleReturnQtyChange(item.id, e.target.value)}
-                          disabled={availableQty === 0}
-                        />
-                      </td>
-                      <td style={{ textAlign: 'center', padding: '10px 8px' }}>{availableQty}</td>
-                      <td style={{ textAlign: 'right', padding: '10px 8px' }}>৳{Number(item.price || 0).toFixed(2)}</td>
-                      <td style={{ textAlign: 'right', padding: '10px 8px' }}>৳{refund.toFixed(2)}</td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
+                    return (
+                      <tr key={item.id} style={{ borderBottom: '1px solid var(--border)' }}>
+                        <td style={{ padding: '10px 8px' }}>
+                          {item.name}
+                        </td>
+                        <td style={{ padding: '10px 8px' }}>{item.batchNo || item.batchNumber}</td>
+                        <td style={{ textAlign: 'center', padding: '10px 8px' }}>{item.quantity}</td>
+                        <td style={{ textAlign: 'center', padding: '10px 8px' }}>
+                          <input
+                            type="number"
+                            min="0"
+                            max={availableQty}
+                            step="1"
+                            inputMode="numeric"
+                            className="form-control"
+                            style={{ width: '80px', textAlign: 'center' }}
+                            value={returnQty}
+                            onChange={(e) => handleReturnQtyChange(item.id, e.target.value)}
+                            disabled={availableQty === 0}
+                          />
+                        </td>
+                        <td style={{ textAlign: 'center', padding: '10px 8px' }}>{availableQty}</td>
+                        <td style={{ textAlign: 'right', padding: '10px 8px' }}>৳{Number(item.price || 0).toFixed(2)}</td>
+                        <td style={{ textAlign: 'right', padding: '10px 8px' }}>৳{refund.toFixed(2)}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
 
             <div className="form-group">
               <label className="form-label">{t.returns?.reason || 'Return Reason'}</label>
@@ -610,11 +614,11 @@ export default function Returns({ transactions, medicines, customers, returns, o
               </select>
             </div>
 
-            <div style={{ display: 'flex', gap: '10px', justifyContent: 'space-between', alignItems: 'center' }}>
+            <div style={{ display: 'flex', gap: '10px', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap' }}>
               <div style={{ fontSize: '16px', fontWeight: 600, color: 'var(--text-primary)' }}>
                 {t.returns?.totalRefund || 'Total Refund'}: ৳{getTotalRefund().toFixed(2)}
               </div>
-              <div style={{ display: 'flex', gap: '10px' }}>
+              <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
                 <button type="button" className="btn btn-secondary" onClick={() => { setSelectedTransaction(null); setReturnItems({}); setError(''); setSuccess(''); }}>
                   {t.returns?.cancel || 'Cancel'}
                 </button>
@@ -635,12 +639,12 @@ export default function Returns({ transactions, medicines, customers, returns, o
 
         {!selectedCustomer && !customerResults.length && !selectedTransaction && returns.length > 0 && (
           <div style={{ marginTop: '24px' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', marginBottom: '12px' }}>
               <h4 style={{ margin: 0, color: 'var(--text-primary)' }}>{t.returns?.historyTitle || 'Return History'}</h4>
               <span style={{ fontSize: '12px', color: 'var(--text-muted)' }}>{returns.length} records</span>
             </div>
-            <div style={{ maxHeight: '400px', overflowY: 'auto' }}>
-              <table style={{ width: '100%', borderCollapse: 'collapse' }}>
+            <div className="table-container" style={{ maxHeight: '400px', overflowY: 'auto', overflowX: 'auto' }}>
+              <table style={{ width: '100%', minWidth: '820px', borderCollapse: 'collapse' }}>
                 <thead>
                   <tr style={{ borderBottom: '2px solid var(--border)' }}>
                     <th style={{ textAlign: 'left', padding: '8px' }}>{t.returns?.customer || 'Customer'}</th>

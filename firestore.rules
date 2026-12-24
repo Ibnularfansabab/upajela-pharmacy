@@ -35,18 +35,20 @@ service cloud.firestore {
       allow read, create, update, delete: if isAdmin() && docId != 'bootstrap';
     }
 
-    // User roles & profiles
+    // User roles & profiles (single default Admin; Admin can only create/manage Staff accounts)
     match /users/{uid} {
       allow read: if isSignedIn() && (request.auth.uid == uid || isAdmin());
       allow create: if isSignedIn() && (
         (
           request.auth.uid == uid
+          && request.auth.token.email == 'admin@upazilapharmacy.local'
           && request.resource.data.role == 'Admin'
           && !exists(/databases/$(database)/documents/settings/bootstrap)
         )
-        || isAdmin()
+        || (isAdmin() && request.resource.data.role == 'Staff')
       );
-      allow update, delete: if isAdmin();
+      allow update: if isAdmin() && request.resource.data.role == resource.data.role;
+      allow delete: if isAdmin() && resource.data.role != 'Admin';
     }
 
     // Inventory medicines (Staff & Admin can add/update; only Admin can delete)

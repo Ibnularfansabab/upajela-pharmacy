@@ -485,6 +485,7 @@ function App() {
       lockFinance();
     }
     setActiveTab(tab);
+    setMobileMenuOpen(false);
     if (tab === 'inventory') {
       setInventoryFilter('All');
     }
@@ -502,6 +503,16 @@ function App() {
   const [returns, setReturns] = useState([]);
   const [activeTab, setActiveTab] = useState('dashboard');
   const [inventoryFilter, setInventoryFilter] = useState('All');
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+
+  useEffect(() => {
+    if (!mobileMenuOpen) return undefined;
+    const handleKeyDown = (e) => {
+      if (e.key === 'Escape') setMobileMenuOpen(false);
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [mobileMenuOpen]);
 
   // Subscribe to Firebase Auth session (or local preview session)
   useEffect(() => {
@@ -577,6 +588,7 @@ function App() {
 
   const handleLogout = async () => {
     lockFinance();
+    setMobileMenuOpen(false);
     await signOutSession();
     if (!isFirebaseConfigured) {
       setLocalLoggedIn(false);
@@ -1960,6 +1972,8 @@ function App() {
         activeTab={activeTab}
         setActiveTab={navigateTab}
         currentRole={currentRole}
+        isOpen={mobileMenuOpen}
+        onClose={() => setMobileMenuOpen(false)}
         language={language}
         t={t}
       />
@@ -1969,6 +1983,8 @@ function App() {
           currentRole={currentRole}
           currentUser={currentUser}
           onLogout={handleLogout}
+          onToggleMenu={() => setMobileMenuOpen((prev) => !prev)}
+          isMenuOpen={mobileMenuOpen}
           language={language}
           setLanguage={setLanguage}
           t={t}

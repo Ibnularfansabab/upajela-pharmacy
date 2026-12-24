@@ -33,3 +33,13 @@
   line-height: 1;
   cursor: pointer;
 }
+
+@media (max-width: 576px) {
+  .toast {
+    top: 12px;
+    right: 12px;
+    left: 12px;
+    min-width: 0;
+    max-width: none;
+  }
+}

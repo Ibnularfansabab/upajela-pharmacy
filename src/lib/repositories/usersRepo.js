@@ -27,22 +27,17 @@ const LOCAL_ROLE_KEY = 'shabab_role';
 const LOCAL_USERS_KEY = 'shabab_local_users';
 const INTERNAL_DOMAIN = 'upazilapharmacy.local';
 
+const DEFAULT_ADMIN_USERNAME = 'admin';
+const DEFAULT_ADMIN_PASSWORD = 'admin123';
+const DEFAULT_ADMIN_EMAIL = `${DEFAULT_ADMIN_USERNAME}@${INTERNAL_DOMAIN}`;
+
 const DEFAULT_LOCAL_USERS = [
   {
     uid: 'local-admin',
     name: 'Upazila Admin',
-    username: 'admin',
-    password: 'admin123',
+    username: DEFAULT_ADMIN_USERNAME,
+    password: DEFAULT_ADMIN_PASSWORD,
     role: 'Admin',
-    active: true,
-    createdAt: '2026-01-01T00:00:00.000Z',
-  },
-  {
-    uid: 'local-staff',
-    name: 'Counter Staff',
-    username: 'staff',
-    password: 'staff123',
-    role: 'Staff',
     active: true,
     createdAt: '2026-01-01T00:00:00.000Z',
   },
@@ -64,7 +59,11 @@ function notifyLocalUsers(users) {
 export function getLocalUsers() {
   const existing = readLocal(LOCAL_USERS_KEY, null);
   if (Array.isArray(existing) && existing.length > 0) {
-    return existing;
+    const filtered = existing.filter((u) => u && u.uid !== 'local-staff');
+    if (filtered.length !== existing.length) {
+      writeLocal(LOCAL_USERS_KEY, filtered.length > 0 ? filtered : DEFAULT_LOCAL_USERS);
+    }
+    return filtered.length > 0 ? filtered : DEFAULT_LOCAL_USERS;
   }
   writeLocal(LOCAL_USERS_KEY, DEFAULT_LOCAL_USERS);
   return DEFAULT_LOCAL_USERS;
@@ -194,13 +193,14 @@ export function subscribeAuthSession(onSession, onAuthError) {
 
       const bootstrapRef = doc(db, 'settings', 'bootstrap');
       const bootstrapSnap = await getDoc(bootstrapRef);
+      const userEmail = String(firebaseUser.email || '').trim().toLowerCase();
 
-      if (!bootstrapSnap.exists()) {
+      if (!bootstrapSnap.exists() && userEmail === DEFAULT_ADMIN_EMAIL) {
         const profile = {
           uid: firebaseUser.uid,
-          username: extractUsername(firebaseUser.email) || 'admin',
-          email: firebaseUser.email || '',
-          name: firebaseUser.displayName || extractUsername(firebaseUser.email) || 'Admin',
+          username: DEFAULT_ADMIN_USERNAME,
+          email: DEFAULT_ADMIN_EMAIL,
+          name: 'Upazila Admin',
           role: 'Admin',
           active: true,
           createdAt: new Date().toISOString(),
@@ -208,7 +208,7 @@ export function subscribeAuthSession(onSession, onAuthError) {
         await runTransaction(db, async (tx) => {
           const check = await tx.get(bootstrapRef);
           if (check.exists()) {
-            throw new Error('Pharmacy already initialized.');
+            throw new Error('Default Admin is already initialized.');
           }
           tx.set(bootstrapRef, {
             initializedAt: new Date().toISOString(),
@@ -224,7 +224,7 @@ export function subscribeAuthSession(onSession, onAuthError) {
       }
 
       await signOut(auth);
-      onAuthError?.('Account not registered for this pharmacy. Ask an Admin to add your user.');
+      onAuthError?.('Account not registered for this pharmacy. Ask the Admin to add your Staff account.');
       onSession(null);
     } catch (error) {
       console.error('Failed to resolve Firebase user profile:', error);
@@ -239,42 +239,20 @@ export function subscribeAuthSession(onSession, onAuthError) {
   };
 }
 
-export async function checkNeedsInitialSetup() {
-  if (!isFirebaseConfigured) return false;
-  try {
-    const snap = await getDoc(doc(db, 'settings', 'bootstrap'));
-    return !snap.exists();
-  } catch {
-    return false;
-  }
-}
-
-export async function signInWithCredentials(usernameOrEmail, password) {
-  if (!isFirebaseConfigured) {
-    return authenticateLocalUser(usernameOrEmail, password);
-  }
-  const email = toLoginEmail(usernameOrEmail);
-  const cred = await signInWithEmailAndPassword(auth, email, password);
-  return cred.user;
-}
-
-export async function registerFirstAdmin({ name, username, password }) {
-  if (!isFirebaseConfigured) {
-    throw new Error('Firebase is not configured.');
-  }
-  const email = toLoginEmail(username);
-  const cleanRaw = String(username || '').trim().toLowerCase();
-  const cleanUsername = cleanRaw.includes('@') ? cleanRaw : extractUsername(cleanRaw).toLowerCase();
+async function provisionDefaultFirebaseAdmin() {
   isBootstrappingAdmin = true;
-
   try {
-    const cred = await createUserWithEmailAndPassword(auth, email, password);
+    const cred = await createUserWithEmailAndPassword(
+      auth,
+      DEFAULT_ADMIN_EMAIL,
+      DEFAULT_ADMIN_PASSWORD
+    );
     const uid = cred.user.uid;
     const profile = {
       uid,
-      name: name.trim() || cleanUsername,
-      username: cleanUsername,
-      email,
+      name: 'Upazila Admin',
+      username: DEFAULT_ADMIN_USERNAME,
+      email: DEFAULT_ADMIN_EMAIL,
       role: 'Admin',
       active: true,
       createdAt: new Date().toISOString(),
@@ -285,7 +263,7 @@ export async function registerFirstAdmin({ name, username, password }) {
         const bootstrapRef = doc(db, 'settings', 'bootstrap');
         const check = await tx.get(bootstrapRef);
         if (check.exists()) {
-          throw new Error('An Admin account is already set up. Please sign in instead.');
+          throw new Error('Default Admin account already exists.');
         }
         tx.set(bootstrapRef, {
           initializedAt: new Date().toISOString(),
@@ -298,17 +276,51 @@ export async function registerFirstAdmin({ name, username, password }) {
       throw error;
     }
 
-    return profile;
+    return cred.user;
   } finally {
     isBootstrappingAdmin = false;
   }
 }
 
+export async function signInWithCredentials(usernameOrEmail, password) {
+  if (!isFirebaseConfigured) {
+    return authenticateLocalUser(usernameOrEmail, password);
+  }
+
+  const email = toLoginEmail(usernameOrEmail);
+  try {
+    const cred = await signInWithEmailAndPassword(auth, email, password);
+    return cred.user;
+  } catch (err) {
+    const code = err?.code || '';
+    const isDefaultAdminAttempt =
+      email === DEFAULT_ADMIN_EMAIL && String(password || '') === DEFAULT_ADMIN_PASSWORD;
+    const canProvisionDefaultAdmin =
+      isDefaultAdminAttempt &&
+      (code === 'auth/user-not-found' || code === 'auth/invalid-credential');
+
+    if (canProvisionDefaultAdmin) {
+      const bootstrapSnap = await getDoc(doc(db, 'settings', 'bootstrap'));
+      if (!bootstrapSnap.exists()) {
+        return provisionDefaultFirebaseAdmin();
+      }
+    }
+    throw err;
+  }
+}
+
 export async function createPharmacyUser({ name, username, password, role = 'Staff' }) {
+  if (role === 'Admin') {
+    throw new Error('Admin accounts cannot be created.');
+  }
+
   const cleanRaw = String(username || '').trim().toLowerCase();
   const cleanUsername = cleanRaw.includes('@') ? cleanRaw : extractUsername(cleanRaw).toLowerCase();
   if (!cleanUsername) {
     throw new Error('Please enter a valid username.');
+  }
+  if (cleanUsername === DEFAULT_ADMIN_USERNAME) {
+    throw new Error('The default admin username is reserved.');
   }
 
   if (!isFirebaseConfigured) {
@@ -321,7 +333,7 @@ export async function createPharmacyUser({ name, username, password, role = 'Sta
       name: name.trim() || cleanUsername,
       username: cleanUsername,
       password,
-      role: role === 'Admin' ? 'Admin' : 'Staff',
+      role: 'Staff',
       active: true,
       createdAt: new Date().toISOString(),
     };
@@ -342,7 +354,7 @@ export async function createPharmacyUser({ name, username, password, role = 'Sta
     name: name.trim() || cleanUsername,
     username: cleanUsername,
     email,
-    role: role === 'Admin' ? 'Admin' : 'Staff',
+    role: 'Staff',
     active: true,
     createdAt: new Date().toISOString(),
   };
@@ -375,6 +387,9 @@ export function subscribePharmacyUsers(onData, onError) {
 }
 
 export async function updatePharmacyUser(uid, updates) {
+  if (updates && 'role' in updates) {
+    throw new Error('User roles cannot be elevated to Admin.');
+  }
   if (!isFirebaseConfigured) {
     const users = getLocalUsers();
     const next = users.map((u) => (u.uid === uid ? { ...u, ...updates } : u));

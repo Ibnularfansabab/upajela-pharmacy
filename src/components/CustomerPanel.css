@@ -179,3 +179,17 @@
   font-weight: 600;
   line-height: 1.4;
 }
+
+@media (max-width: 576px) {
+  .customer-search-inline,
+  .customer-balance-box,
+  .history-main,
+  .history-date,
+  .history-detail {
+    min-width: 0;
+  }
+
+  .history-box {
+    padding: 12px;
+  }
+}

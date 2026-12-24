@@ -1,7 +1,7 @@
 import React from 'react';
 import './Sidebar.css';
 
-export default function Sidebar({ activeTab, setActiveTab, currentRole, t }) {
+export default function Sidebar({ activeTab, setActiveTab, currentRole, isOpen = false, onClose, t }) {
   // Navigation tabs with icons and role restriction flags
   const tabs = [
     { id: 'dashboard', name: t.sidebar.dashboard, icon: '📊', adminOnly: false },
@@ -15,14 +15,30 @@ export default function Sidebar({ activeTab, setActiveTab, currentRole, t }) {
   ];
 
   return (
-    <aside className="app-sidebar">
-      <div className="sidebar-header">
-        <div className="avatar-circle">💊</div>
-        <div className="store-info">
-          <h3>{t.header.title}</h3>
-          <span className="location">{t.sidebar.location}</span>
+    <>
+      <div
+        className={`sidebar-backdrop ${isOpen ? 'open' : ''}`}
+        onClick={onClose}
+        aria-hidden="true"
+      />
+      <aside className={`app-sidebar ${isOpen ? 'open' : ''}`}>
+        <div className="sidebar-header">
+          <div className="avatar-circle">💊</div>
+          <div className="store-info">
+            <h3>{t.header.title}</h3>
+            <span className="location">{t.sidebar.location}</span>
+          </div>
+          {onClose && (
+            <button
+              type="button"
+              className="sidebar-close-btn"
+              onClick={onClose}
+              aria-label="Close navigation menu"
+            >
+              &times;
+            </button>
+          )}
         </div>
-      </div>
 
       <nav className="sidebar-nav">
         <ul>
@@ -55,6 +71,7 @@ export default function Sidebar({ activeTab, setActiveTab, currentRole, t }) {
           v1.0.0 &copy; 2026
         </div>
       </div>
-    </aside>
+      </aside>
+    </>
   );
 }

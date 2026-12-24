@@ -406,4 +406,28 @@
     align-items: flex-start;
     min-width: 0;
   }
+
+  .product-row {
+    flex-wrap: wrap;
+  }
+
+  .product-qty {
+    flex: 1 1 100px;
+    max-width: none;
+  }
+
+  .history-date,
+  .history-detail {
+    min-width: 0;
+  }
+}
+
+@media (max-width: 480px) {
+  .company-detail-kpis {
+    grid-template-columns: 1fr;
+  }
+
+  .company-detail-section {
+    padding: 14px;
+  }
 }

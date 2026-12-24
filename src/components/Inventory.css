@@ -2,6 +2,8 @@
   display: flex;
   justify-content: space-between;
   align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
   margin-bottom: 24px;
 }
 
@@ -324,4 +326,32 @@
 
 .batch-table .row-current-selling td:first-child {
   border-left: 3px solid var(--success);
+}
+
+@media (max-width: 640px) {
+  .inventory-header h2 {
+    font-size: 20px;
+  }
+
+  .toolbar-card {
+    padding: 14px;
+  }
+
+  .batch-summary-card {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .expiry-alert-panel {
+    padding: 14px;
+  }
+
+  .expiry-alert-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .expiry-alert-item {
+    flex-direction: column;
+    align-items: flex-start;
+  }
 }

@@ -12,7 +12,6 @@ export default function UsersPanel({ currentUser, notify, onBack, t }) {
   const [name, setName] = useState('');
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
-  const [role, setRole] = useState('Staff');
   const [isCreating, setIsCreating] = useState(false);
   const [formError, setFormError] = useState('');
 
@@ -32,22 +31,21 @@ export default function UsersPanel({ currentUser, notify, onBack, t }) {
 
     setIsCreating(true);
     try {
-      await createPharmacyUser({ name, username, password, role });
+      await createPharmacyUser({ name, username, password, role: 'Staff' });
       setName('');
       setUsername('');
       setPassword('');
-      setRole('Staff');
-      notify?.(`Account created for ${username.trim()} (${role}).`, 'success');
+      notify?.(`Staff account created for ${username.trim()}.`, 'success');
     } catch (err) {
-      setFormError(err?.message || 'Failed to create user account.');
+      setFormError(err?.message || 'Failed to create staff account.');
     } finally {
       setIsCreating(false);
     }
   };
 
   const handleToggleActive = async (user) => {
-    if (user.uid === currentUser?.uid) {
-      notify?.('You cannot deactivate your own currently signed-in Admin account.', 'error');
+    if (user.uid === currentUser?.uid || user.role === 'Admin') {
+      notify?.('You cannot deactivate an Admin account.', 'error');
       return;
     }
     try {
@@ -58,25 +56,12 @@ export default function UsersPanel({ currentUser, notify, onBack, t }) {
     }
   };
 
-  const handleRoleChange = async (user, nextRole) => {
-    if (user.uid === currentUser?.uid) {
-      notify?.('You cannot change your own Admin role while signed in.', 'error');
-      return;
-    }
-    try {
-      await updatePharmacyUser(user.uid, { role: nextRole });
-      notify?.(`Updated role for ${user.name || user.username} to ${nextRole}.`, 'success');
-    } catch (err) {
-      notify?.(err?.message || 'Failed to update role.', 'error');
-    }
-  };
-
   return (
     <div className="page-container fade-in">
       <div className="inventory-header">
         <div>
-          <h2>Staff &amp; Admin Accounts</h2>
-          <p className="subtitle">Create and manage login accounts for the counter PC and staff phones.</p>
+          <h2>Staff Accounts</h2>
+          <p className="subtitle">Create and manage Staff login accounts for the counter PC and staff phones.</p>
         </div>
         <button type="button" className="btn btn-secondary" onClick={onBack}>
           {t?.common?.back || '← Back'}
@@ -90,7 +75,7 @@ export default function UsersPanel({ currentUser, notify, onBack, t }) {
       )}
 
       <div className="glass-card" style={{ marginBottom: '24px' }}>
-        <h3 style={{ marginBottom: '12px' }}>Create New Account</h3>
+        <h3 style={{ marginBottom: '12px' }}>Create Staff Account</h3>
         <form onSubmit={handleCreateUser} className="modal-form">
           <div className="modal-form-grid">
             <div className="form-group">
@@ -112,7 +97,7 @@ export default function UsersPanel({ currentUser, notify, onBack, t }) {
                 id="uUsername"
                 type="text"
                 className="form-control"
-                placeholder="e.g. staff2"
+                placeholder="e.g. staff1"
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
                 required
@@ -132,16 +117,14 @@ export default function UsersPanel({ currentUser, notify, onBack, t }) {
             </div>
 
             <div className="form-group">
-              <label className="form-label" htmlFor="uRole">Role</label>
-              <select
-                id="uRole"
+              <label className="form-label">Role</label>
+              <input
+                type="text"
                 className="form-control"
-                value={role}
-                onChange={(e) => setRole(e.target.value)}
-              >
-                <option value="Staff">Staff</option>
-                <option value="Admin">Admin</option>
-              </select>
+                value="Staff"
+                readOnly
+                disabled
+              />
             </div>
           </div>
 
@@ -152,7 +135,7 @@ export default function UsersPanel({ currentUser, notify, onBack, t }) {
           )}
 
           <button type="submit" className="btn btn-primary" disabled={isCreating}>
-            {isCreating ? 'Creating...' : '+ Create User Account'}
+            {isCreating ? 'Creating...' : '+ Create Staff Account'}
           </button>
         </form>
       </div>
@@ -172,6 +155,7 @@ export default function UsersPanel({ currentUser, notify, onBack, t }) {
             <tbody>
               {users.map((u) => {
                 const isSelf = u.uid === currentUser?.uid;
+                const isAdminUser = u.role === 'Admin';
                 const isActive = u.active !== false;
                 return (
                   <tr key={u.uid}>
@@ -181,16 +165,9 @@ export default function UsersPanel({ currentUser, notify, onBack, t }) {
                     </td>
                     <td><code>{u.username || u.email}</code></td>
                     <td>
-                      <select
-                        className="form-control"
-                        style={{ maxWidth: '130px' }}
-                        value={u.role === 'Admin' ? 'Admin' : 'Staff'}
-                        disabled={isSelf}
-                        onChange={(e) => handleRoleChange(u, e.target.value)}
-                      >
-                        <option value="Staff">Staff</option>
-                        <option value="Admin">Admin</option>
-                      </select>
+                      <span className={`badge ${isAdminUser ? 'badge-info' : 'badge-success'}`}>
+                        {isAdminUser ? 'Admin' : 'Staff'}
+                      </span>
                     </td>
                     <td>
                       <span className={`badge ${isActive ? 'badge-success' : 'badge-danger'}`}>
@@ -201,7 +178,7 @@ export default function UsersPanel({ currentUser, notify, onBack, t }) {
                       <button
                         type="button"
                         className="btn btn-secondary btn-sm"
-                        disabled={isSelf}
+                        disabled={isSelf || isAdminUser}
                         onClick={() => handleToggleActive(u)}
                       >
                         {isActive ? 'Disable' : 'Enable'}

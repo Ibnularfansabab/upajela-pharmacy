@@ -426,3 +426,35 @@
   color: var(--text-secondary);
   margin-top: 4px;
 }
+
+@media (max-width: 576px) {
+  .dashboard-welcome h2 {
+    font-size: 20px;
+  }
+
+  .kpi-grid {
+    grid-template-columns: 1fr;
+    gap: 12px;
+  }
+
+  .kpi-card {
+    padding: 14px 16px;
+    gap: 12px;
+  }
+
+  .expiry-alert-banner {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 10px;
+    padding: 14px;
+  }
+
+  .dashboard-expiry-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .dashboard-expiry-item {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+}
