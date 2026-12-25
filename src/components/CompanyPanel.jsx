@@ -7,6 +7,7 @@ import {
   getMedicineTotalStock,
 } from '../utils/inventoryBatchUtils';
 import { ANIMAL_TYPES, VET_CATEGORIES } from '../utils/vetOptions';
+import { BD_PHONE_REGEX, isValidOptionalBdPhone, sanitizeBdPhoneInput } from '../utils/phoneUtils';
 import ConfirmDialog from './ConfirmDialog';
 
 const genId = (prefix) => `${prefix}-${Date.now()}-${Math.random().toString(16).slice(2)}`;
@@ -136,7 +137,10 @@ export default function CompanyPanel({
 
   const handleChange = (e) => {
     const { name, value } = e.target;
-    setFormData((prev) => ({ ...prev, [name]: value }));
+    setFormData((prev) => ({
+      ...prev,
+      [name]: name === 'contact' ? sanitizeBdPhoneInput(value) : value,
+    }));
   };
 
   const updateProductRow = (index, field, value) => {
@@ -196,13 +200,28 @@ export default function CompanyPanel({
 
   const handleSubmit = (e) => {
     e.preventDefault();
+    setFeedback('');
 
     const products = formData.products
       .filter((p) => p.name.trim() && Number(p.quantity) > 0)
       .map((p) => ({ name: p.name.trim(), quantity: Number(p.quantity) }));
 
-    if (!formData.name.trim() || products.length === 0) {
+    const cleanName = formData.name.trim();
+    const cleanContact = formData.contact.trim();
+    const cleanAddress = formData.address.trim();
+
+    if (!cleanName || products.length === 0) {
       setFeedback(t.company.feedbackInvalid);
+      return;
+    }
+
+    if (!cleanAddress) {
+      setFeedback('Address is required.');
+      return;
+    }
+
+    if (!isValidOptionalBdPhone(cleanContact)) {
+      setFeedback('Mobile number must be 11 digits long and start with 01 (e.g. 01712345678).');
       return;
     }
 
@@ -231,9 +250,9 @@ export default function CompanyPanel({
 
     const newCompany = {
       id: `COMP-${Date.now().toString().slice(-4)}-${Math.floor(10 + Math.random() * 90)}`,
-      name: formData.name.trim(),
-      contact: formData.contact.trim(),
-      address: formData.address.trim(),
+      name: cleanName,
+      contact: cleanContact,
+      address: cleanAddress,
       totalPurchaseAmount: total,
       amountPaid: paid,
       dueAmount: Number((total - paid).toFixed(2)),
@@ -261,8 +280,19 @@ export default function CompanyPanel({
     const existingCompany = companies.find((c) => c.id === editingCompanyId);
     if (!existingCompany) return;
     const cleanName = editForm.name.trim();
+    const cleanContact = editForm.contact.trim();
+    const cleanAddress = editForm.address.trim();
+
     if (!cleanName) {
       setFeedback('Company name is required.');
+      return;
+    }
+    if (!cleanAddress) {
+      setFeedback('Address is required.');
+      return;
+    }
+    if (!isValidOptionalBdPhone(cleanContact)) {
+      setFeedback('Mobile number must be 11 digits long and start with 01 (e.g. 01712345678).');
       return;
     }
     const duplicate = companies.some(
@@ -276,8 +306,8 @@ export default function CompanyPanel({
       {
         ...existingCompany,
         name: cleanName,
-        contact: editForm.contact.trim(),
-        address: editForm.address.trim(),
+        contact: cleanContact,
+        address: cleanAddress,
       },
       existingCompany.name
     );
@@ -1188,9 +1218,33 @@ export default function CompanyPanel({
                   <div className="glass-card company-detail-section">
                     <h4>✏️ {t.company.edit}</h4>
                     <div className="inline-form-box" style={{ padding: 0 }}>
-                      <input className="form-control" placeholder={t.company.nameLabel} value={editForm.name} onChange={(e) => setEditForm({ ...editForm, name: e.target.value })} />
-                      <input className="form-control" placeholder={t.company.contactLabel} value={editForm.contact} onChange={(e) => setEditForm({ ...editForm, contact: e.target.value })} />
-                      <textarea className="form-control company-textarea" placeholder={t.company.addressLabel} value={editForm.address} onChange={(e) => setEditForm({ ...editForm, address: e.target.value })} />
+                      <input
+                        className="form-control"
+                        placeholder={`${t.company.nameLabel} *`}
+                        value={editForm.name}
+                        onChange={(e) => setEditForm({ ...editForm, name: e.target.value })}
+                      />
+                      <input
+                        type="tel"
+                        inputMode="numeric"
+                        maxLength={11}
+                        className="form-control"
+                        placeholder={`${t.company.contactLabel} (Optional, 11 digits 01...)`}
+                        value={editForm.contact}
+                        onChange={(e) => setEditForm({ ...editForm, contact: sanitizeBdPhoneInput(e.target.value) })}
+                      />
+                      {editForm.contact.length > 0 && !BD_PHONE_REGEX.test(editForm.contact) && (
+                        <span style={{ fontSize: '11px', color: 'var(--danger)', fontWeight: 600 }}>
+                          Mobile number must be 11 digits starting with 01 (e.g. 01712345678).
+                        </span>
+                      )}
+                      <textarea
+                        className="form-control company-textarea"
+                        required
+                        placeholder={`${t.company.addressLabel} *`}
+                        value={editForm.address}
+                        onChange={(e) => setEditForm({ ...editForm, address: e.target.value })}
+                      />
                       <div className="company-actions">
                         <button className="btn btn-primary btn-sm" onClick={saveEdit}>{t.company.paymentSave}</button>
                         <button className="btn btn-secondary btn-sm" onClick={closeEdit}>{t.company.paymentCancel}</button>
@@ -1551,8 +1605,23 @@ export default function CompanyPanel({
                   <input type="text" id="cName" required className="form-control" placeholder={t.company.namePlaceholder} value={formData.name} onChange={handleChange} name="name" />
                 </div>
                 <div className="form-group">
-                  <label className="form-label" htmlFor="cContact">{t.company.contactLabel} *</label>
-                  <input type="text" id="cContact" required className="form-control" placeholder={t.company.contactPlaceholder} value={formData.contact} onChange={handleChange} name="contact" />
+                  <label className="form-label" htmlFor="cContact">{t.company.contactLabel} (Optional)</label>
+                  <input
+                    type="tel"
+                    inputMode="numeric"
+                    maxLength={11}
+                    id="cContact"
+                    className="form-control"
+                    placeholder="01XXXXXXXXX (Optional, 11 digits)"
+                    value={formData.contact}
+                    onChange={handleChange}
+                    name="contact"
+                  />
+                  {formData.contact.length > 0 && !BD_PHONE_REGEX.test(formData.contact) && (
+                    <span style={{ display: 'block', marginTop: '4px', fontSize: '11px', color: 'var(--danger)', fontWeight: 600 }}>
+                      Mobile number must be 11 digits starting with 01 (e.g. 01712345678).
+                    </span>
+                  )}
                 </div>
               </div>
 

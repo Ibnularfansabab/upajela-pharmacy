@@ -9,8 +9,7 @@ import {
   getMedicineSellableStock,
   planMedicineSale,
 } from '../utils/inventoryBatchUtils';
-
-const BD_PHONE_REGEX = /^01\d{9}$/;
+import { isValidOptionalBdPhone, sanitizeBdPhoneInput } from '../utils/phoneUtils';
 
 const toLocalDateTimeInput = (date = new Date()) => {
   const pad = (n) => String(n).padStart(2, '0');
@@ -26,6 +25,8 @@ export default function POS({ medicines, onCompleteSale, onAddCustomer, customer
   const [showReceipt, setShowReceipt] = useState(false);
   const [currentTransaction, setCurrentTransaction] = useState(null);
   const [selectedCustomerId, setSelectedCustomerId] = useState('');
+  const [existingCustomerSearch, setExistingCustomerSearch] = useState('');
+  const [isCustomerListOpen, setIsCustomerListOpen] = useState(false);
   const [purchaseDateMode, setPurchaseDateMode] = useState('auto');
   const [manualPurchaseDate, setManualPurchaseDate] = useState(() => toLocalDateTimeInput());
   const [customerForm, setCustomerForm] = useState({
@@ -208,10 +209,21 @@ export default function POS({ medicines, onCompleteSale, onAddCustomer, customer
   const remainingDue = Number(Math.max(0, total - cashAmount).toFixed(2));
   const changeGiven = Number(Math.max(0, rawPaymentEntered - total).toFixed(2));
   const cleanNewCustomerPhone = customerForm.phone.trim();
-  const isNewCustomerPhoneValid = BD_PHONE_REGEX.test(cleanNewCustomerPhone);
+  const isNewCustomerPhoneValid = isValidOptionalBdPhone(cleanNewCustomerPhone);
   const cleanWalkinName = walkinForm.name.trim();
   const cleanWalkinPhone = walkinForm.phone.trim();
-  const isWalkinPhoneValid = cleanWalkinPhone === '' || BD_PHONE_REGEX.test(cleanWalkinPhone);
+  const isWalkinPhoneValid = isValidOptionalBdPhone(cleanWalkinPhone);
+  const selectedExistingCustomer = customers.find((c) => c.id === selectedCustomerId) || null;
+  const existingCustomerQuery = existingCustomerSearch.trim().toLowerCase();
+  const filteredExistingCustomers = customers.filter((customer) => {
+    if (!existingCustomerQuery) return true;
+    return (
+      String(customer.name || '').toLowerCase().includes(existingCustomerQuery) ||
+      String(customer.phone || '').toLowerCase().includes(existingCustomerQuery) ||
+      String(customer.address || '').toLowerCase().includes(existingCustomerQuery) ||
+      String(customer.id || '').toLowerCase().includes(existingCustomerQuery)
+    );
+  });
   const customerReady = customerMode === 'walkin'
     ? (isWalkinPhoneValid && remainingDue === 0)
     : customerMode === 'new'
@@ -245,15 +257,15 @@ export default function POS({ medicines, onCompleteSale, onAddCustomer, customer
         return;
       }
     } else if (customerMode === 'new') {
-      if (!customerForm.name.trim() || !cleanNewCustomerPhone || !customerForm.address.trim()) {
-        setCheckoutError(t.pos?.newCustomerRequired || 'Please fill in Customer Name, Phone, and Address.');
+      if (!customerForm.name.trim() || !customerForm.address.trim()) {
+        setCheckoutError(t.pos?.newCustomerRequired || 'Please fill in Customer Name and Address.');
         return;
       }
       if (!isNewCustomerPhoneValid) {
-        setCheckoutError('Mobile number must be 11 digits long and start with 01 (e.g. 01712345678).');
+        setCheckoutError('Optional mobile number must be 11 digits long and start with 01 (e.g. 01712345678).');
         return;
       }
-      if (customers.some((c) => String(c.phone || '').trim() === cleanNewCustomerPhone)) {
+      if (cleanNewCustomerPhone && customers.some((c) => String(c.phone || '').trim() === cleanNewCustomerPhone)) {
         setCheckoutError('A customer with this phone number already exists. Please select them from Existing Customer.');
         return;
       }
@@ -394,6 +406,8 @@ export default function POS({ medicines, onCompleteSale, onAddCustomer, customer
     setCashReceived('');
     setSearchQuery('');
     setSelectedCustomerId('');
+    setExistingCustomerSearch('');
+    setIsCustomerListOpen(false);
     setCustomerMode('existing');
     setCustomerForm({ name: '', phone: '', address: '' });
     setWalkinForm({ name: '', phone: '' });
@@ -419,6 +433,8 @@ export default function POS({ medicines, onCompleteSale, onAddCustomer, customer
     setCashReceived('');
     setSearchQuery('');
     setSelectedCustomerId('');
+    setExistingCustomerSearch('');
+    setIsCustomerListOpen(false);
     setCustomerMode('existing');
     setCustomerForm({ name: '', phone: '', address: '' });
     setWalkinForm({ name: '', phone: '' });
@@ -828,7 +844,7 @@ export default function POS({ medicines, onCompleteSale, onAddCustomer, customer
                   placeholder="Mobile number (Optional, 11 digits 01...)"
                   value={walkinForm.phone}
                   onChange={(e) => {
-                    const digits = e.target.value.replace(/\D/g, '').slice(0, 11);
+                    const digits = sanitizeBdPhoneInput(e.target.value);
                     setCheckoutError('');
                     setWalkinForm({ ...walkinForm, phone: digits });
                   }}
@@ -842,21 +858,89 @@ export default function POS({ medicines, onCompleteSale, onAddCustomer, customer
             )}
 
             {customerMode === 'existing' && (
-              <div className="summary-row form-row">
-                <span>{t.pos.selectCustomer} *</span>
-                <select
-                  className="form-control"
-                  value={selectedCustomerId}
-                  onChange={(e) => {
-                    setCheckoutError('');
-                    setSelectedCustomerId(e.target.value);
-                  }}
-                >
-                  <option value="">{t.pos.selectPlaceholder}</option>
-                  {customers.map((customer) => (
-                    <option key={customer.id} value={customer.id}>{customer.name} • {customer.phone}</option>
-                  ))}
-                </select>
+              <div className="pos-customer-picker">
+                {selectedExistingCustomer ? (
+                  <div className="pos-selected-customer-card">
+                    <div className="pos-selected-customer-info">
+                      <strong>{selectedExistingCustomer.name}</strong>
+                      <span>
+                        {selectedExistingCustomer.phone ? `📞 ${selectedExistingCustomer.phone}` : 'No phone'}
+                        {selectedExistingCustomer.address ? ` • 📍 ${selectedExistingCustomer.address}` : ''}
+                      </span>
+                      {Number(selectedExistingCustomer.dueAmount ?? selectedExistingCustomer.totalDue ?? 0) > 0 && (
+                        <span style={{ color: 'var(--danger)', fontWeight: 600 }}>
+                          Previous Due: ৳{Number(selectedExistingCustomer.dueAmount ?? selectedExistingCustomer.totalDue ?? 0).toFixed(2)}
+                        </span>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      onClick={() => {
+                        setSelectedCustomerId('');
+                        setExistingCustomerSearch('');
+                        setIsCustomerListOpen(true);
+                        setCheckoutError('');
+                      }}
+                    >
+                      Change
+                    </button>
+                  </div>
+                ) : (
+                  <>
+                    <input
+                      type="text"
+                      className="form-control"
+                      placeholder="Search existing customer by name, phone, or address..."
+                      value={existingCustomerSearch}
+                      onFocus={() => setIsCustomerListOpen(true)}
+                      onChange={(e) => {
+                        setCheckoutError('');
+                        setExistingCustomerSearch(e.target.value);
+                        setIsCustomerListOpen(true);
+                      }}
+                    />
+                    {(isCustomerListOpen || existingCustomerSearch.trim().length > 0 || customers.length > 0) && (
+                      <div className="pos-customer-results">
+                        {filteredExistingCustomers.length > 0 ? (
+                          filteredExistingCustomers.map((customer) => {
+                            const dueVal = Number(customer.dueAmount ?? customer.totalDue ?? 0);
+                            return (
+                              <button
+                                key={customer.id}
+                                type="button"
+                                className="pos-customer-option"
+                                onClick={() => {
+                                  setSelectedCustomerId(customer.id);
+                                  setExistingCustomerSearch('');
+                                  setIsCustomerListOpen(false);
+                                  setCheckoutError('');
+                                }}
+                              >
+                                <div className="pos-customer-option-main">
+                                  <strong>{customer.name}</strong>
+                                  <span>
+                                    {customer.phone || 'No phone'}
+                                    {customer.address ? ` • ${customer.address}` : ''}
+                                  </span>
+                                </div>
+                                {dueVal > 0 && (
+                                  <span style={{ fontSize: '11px', color: 'var(--danger)', fontWeight: 600, whiteSpace: 'nowrap' }}>
+                                    Due ৳{dueVal.toFixed(0)}
+                                  </span>
+                                )}
+                              </button>
+                            );
+                          })
+                        ) : (
+                          <div style={{ padding: '10px 12px', fontSize: '12px', color: 'var(--text-muted)', textAlign: 'center' }}>
+                            No matching customer found.
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </>
+                )}
               </div>
             )}
 
@@ -876,17 +960,17 @@ export default function POS({ medicines, onCompleteSale, onAddCustomer, customer
                   inputMode="numeric"
                   maxLength={11}
                   className="form-control"
-                  placeholder="Mobile number (11 digits, e.g. 01712345678) *"
+                  placeholder="Mobile number (Optional, 11 digits 01...)"
                   value={customerForm.phone}
                   onChange={(e) => {
-                    const digits = e.target.value.replace(/\D/g, '').slice(0, 11);
+                    const digits = sanitizeBdPhoneInput(e.target.value);
                     setCheckoutError('');
                     setCustomerForm({ ...customerForm, phone: digits });
                   }}
                 />
                 {customerForm.phone.length > 0 && !isNewCustomerPhoneValid && (
                   <span style={{ fontSize: '11px', color: 'var(--danger)', fontWeight: 600 }}>
-                    Mobile number must be 11 digits starting with 01 (e.g. 01712345678).
+                    Optional mobile number must be 11 digits starting with 01 (e.g. 01712345678).
                   </span>
                 )}
                 <input

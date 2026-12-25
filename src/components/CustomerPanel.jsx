@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import './CustomerPanel.css';
 import { rebuildCustomerHistoryTimeline, getOldestOutstandingDueDate } from '../utils/customerHistory';
+import { BD_PHONE_REGEX, isValidOptionalBdPhone, sanitizeBdPhoneInput } from '../utils/phoneUtils';
 import ConfirmDialog from './ConfirmDialog';
 
 export default function CustomerPanel({ customers, shopBalance, onAddCustomer, onUpdateCustomer, onDeleteCustomer, onReceivePayment, onBack, t }) {
@@ -133,9 +134,9 @@ export default function CustomerPanel({ customers, shopBalance, onAddCustomer, o
   const openEditModal = (customer) => {
     setModalMode('edit');
     setEditingId(customer.id);
-    setFormName(customer.name);
-    setFormPhone(customer.phone);
-    setFormAddress(customer.address);
+    setFormName(customer.name || '');
+    setFormPhone(customer.phone || '');
+    setFormAddress(customer.address || '');
     setFormInitialDue(String(customer.dueAmount ?? customer.totalDue ?? 0));
     setFormError('');
     setIsModalOpen(true);
@@ -151,14 +152,22 @@ export default function CustomerPanel({ customers, shopBalance, onAddCustomer, o
     e.preventDefault();
     setFormError('');
 
-    if (!formName.trim() || !formPhone.trim() || !formAddress.trim()) {
-      setFormError('Please fill in all required fields.');
+    const cleanName = formName.trim();
+    const cleanPhone = formPhone.trim();
+    const cleanAddress = formAddress.trim();
+
+    if (!cleanName || !cleanAddress) {
+      setFormError('Customer Name and Address are required.');
+      return;
+    }
+
+    if (!isValidOptionalBdPhone(cleanPhone)) {
+      setFormError('Mobile number must be 11 digits long and start with 01 (e.g. 01712345678).');
       return;
     }
 
     if (modalMode === 'add') {
-      const duplicate = customers.some(c => c.phone === formPhone.trim());
-      if (duplicate) {
+      if (cleanPhone && customers.some(c => String(c.phone || '').trim() === cleanPhone)) {
         setFormError('A customer with this phone number already exists.');
         return;
       }
@@ -166,9 +175,9 @@ export default function CustomerPanel({ customers, shopBalance, onAddCustomer, o
       const initialDue = Math.max(0, Number(formInitialDue || 0));
       const newCustomer = {
         id: `CUST-${Date.now().toString().slice(-4)}-${Math.floor(10 + Math.random() * 90)}`,
-        name: formName.trim(),
-        phone: formPhone.trim(),
-        address: formAddress.trim(),
+        name: cleanName,
+        phone: cleanPhone,
+        address: cleanAddress,
         totalPurchaseAmount: initialDue,
         cashPaid: 0,
         dueAmount: initialDue,
@@ -177,8 +186,7 @@ export default function CustomerPanel({ customers, shopBalance, onAddCustomer, o
       };
       onAddCustomer(newCustomer);
     } else {
-      const duplicate = customers.some(c => c.phone === formPhone.trim() && c.id !== editingId);
-      if (duplicate) {
+      if (cleanPhone && customers.some(c => String(c.phone || '').trim() === cleanPhone && c.id !== editingId)) {
         setFormError('Another customer already uses this phone number.');
         return;
       }
@@ -188,9 +196,9 @@ export default function CustomerPanel({ customers, shopBalance, onAddCustomer, o
       const cashPaid = Number(existingCustomer.cashPaid || 0);
       const updatedCustomer = {
         ...existingCustomer,
-        name: formName.trim(),
-        phone: formPhone.trim(),
-        address: formAddress.trim(),
+        name: cleanName,
+        phone: cleanPhone,
+        address: cleanAddress,
         dueAmount: newDue,
         totalDue: newDue,
         totalPurchaseAmount: Number((cashPaid + newDue).toFixed(2))
@@ -362,7 +370,15 @@ export default function CustomerPanel({ customers, shopBalance, onAddCustomer, o
                           {status === 'Partial Due' && <span className="cell-badge badge-warning">{t.customer.paymentStatusPartial}</span>}
                         </div>
                       </td>
-                      <td><a href={`https://wa.me/${customer.phone.replace(/\D/g, '')}`} target="_blank" rel="noreferrer">{customer.phone}</a></td>
+                      <td>
+                        {customer.phone ? (
+                          <a href={`https://wa.me/${customer.phone.replace(/\D/g, '')}`} target="_blank" rel="noreferrer">
+                            {customer.phone}
+                          </a>
+                        ) : (
+                          <span style={{ color: 'var(--text-muted)' }}>—</span>
+                        )}
+                      </td>
                       <td className="generic-cell">{customer.address}</td>
                       <td>৳ {Number(customer.totalPurchaseAmount || 0).toFixed(2)}</td>
                       <td>৳ {Number(customer.cashPaid || 0).toFixed(2)}</td>
@@ -473,16 +489,22 @@ export default function CustomerPanel({ customers, shopBalance, onAddCustomer, o
                 </div>
 
                 <div className="form-group">
-                  <label className="form-label" htmlFor="cPhone">{t.customer.phoneLabel} *</label>
+                  <label className="form-label" htmlFor="cPhone">{t.customer.phoneLabel} (Optional)</label>
                   <input
-                    type="text"
+                    type="tel"
+                    inputMode="numeric"
+                    maxLength={11}
                     id="cPhone"
-                    required
-                    placeholder={t.customer.phonePlaceholder}
+                    placeholder="01XXXXXXXXX (Optional, 11 digits)"
                     className="form-control"
                     value={formPhone}
-                    onChange={(e) => setFormPhone(e.target.value)}
+                    onChange={(e) => setFormPhone(sanitizeBdPhoneInput(e.target.value))}
                   />
+                  {formPhone.length > 0 && !BD_PHONE_REGEX.test(formPhone) && (
+                    <span style={{ display: 'block', marginTop: '4px', fontSize: '11px', color: 'var(--danger)', fontWeight: 600 }}>
+                      Mobile number must be 11 digits starting with 01 (e.g. 01712345678).
+                    </span>
+                  )}
                 </div>
               </div>
 
