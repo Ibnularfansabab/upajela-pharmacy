@@ -9,6 +9,9 @@ import {
 import { ANIMAL_TYPES, VET_CATEGORIES } from '../utils/vetOptions';
 import { BD_PHONE_REGEX, isValidOptionalBdPhone, sanitizeBdPhoneInput } from '../utils/phoneUtils';
 import ConfirmDialog from './ConfirmDialog';
+import SearchableSelect from './SearchableSelect';
+import AutocompleteField from './AutocompleteField';
+import { collectUniqueSuggestions } from '../utils/suggestionUtils';
 
 const genId = (prefix) => `${prefix}-${Date.now()}-${Math.random().toString(16).slice(2)}`;
 const todayStr = () => {
@@ -35,6 +38,7 @@ const formatDateTime = (value) => {
 export default function CompanyPanel({
   companies,
   medicines = [],
+  addressSuggestions = [],
   onAddCompany,
   onUpdateCompany,
   onDeleteCompany,
@@ -1032,26 +1036,27 @@ export default function CompanyPanel({
 
                           <div className="form-group">
                             <label className="form-label" htmlFor="repGeneric">Generic Name (Optional)</label>
-                            <input
+                            <AutocompleteField
                               id="repGeneric"
-                              type="text"
                               className="form-control"
                               placeholder="Optional chemical formula"
                               value={replacementForm.genericName}
+                              suggestions={collectUniqueSuggestions(medicines.map((m) => m?.genericName))}
+                              suggestionHeader="Previous generic names"
                               onChange={(e) => setReplacementForm((prev) => ({ ...prev, genericName: e.target.value }))}
                             />
                           </div>
 
                           <div className="form-group">
                             <label className="form-label" htmlFor="repCategory">Category</label>
-                            <select
+                            <SearchableSelect
                               id="repCategory"
-                              className="form-control"
                               value={replacementForm.category}
-                              onChange={(e) => setReplacementForm((prev) => ({ ...prev, category: e.target.value }))}
-                            >
-                              {VET_CATEGORIES.map((c) => <option key={c} value={c}>{c}</option>)}
-                            </select>
+                              options={VET_CATEGORIES}
+                              placeholder="Select Category"
+                              searchPlaceholder="Search category..."
+                              onChange={(val) => setReplacementForm((prev) => ({ ...prev, category: val }))}
+                            />
                           </div>
 
                           <div className="form-group">
@@ -1238,11 +1243,15 @@ export default function CompanyPanel({
                           Mobile number must be 11 digits starting with 01 (e.g. 01712345678).
                         </span>
                       )}
-                      <textarea
+                      <AutocompleteField
+                        as="textarea"
                         className="form-control company-textarea"
                         required
+                        rows={2}
                         placeholder={`${t.company.addressLabel} *`}
                         value={editForm.address}
+                        suggestions={collectUniqueSuggestions(addressSuggestions, companies.map((c) => c?.address))}
+                        suggestionHeader="Previous addresses"
                         onChange={(e) => setEditForm({ ...editForm, address: e.target.value })}
                       />
                       <div className="company-actions">
@@ -1627,7 +1636,19 @@ export default function CompanyPanel({
 
               <div className="form-group">
                 <label className="form-label" htmlFor="cAddress">{t.company.addressLabel} *</label>
-                <textarea id="cAddress" required rows="2" className="form-control company-textarea" placeholder={t.company.addressPlaceholder} value={formData.address} onChange={handleChange} name="address" />
+                <AutocompleteField
+                  as="textarea"
+                  id="cAddress"
+                  name="address"
+                  required
+                  rows={2}
+                  className="form-control company-textarea"
+                  placeholder={t.company.addressPlaceholder}
+                  value={formData.address}
+                  suggestions={collectUniqueSuggestions(addressSuggestions, companies.map((c) => c?.address))}
+                  suggestionHeader="Previous addresses"
+                  onChange={handleChange}
+                />
               </div>
 
               <div className="form-group">

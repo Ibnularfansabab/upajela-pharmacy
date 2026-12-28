@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import Sidebar from './components/Sidebar';
 import Header from './components/Header';
 import Dashboard from './components/Dashboard';
@@ -27,6 +27,11 @@ import {
   normalizeExpiryDateString,
 } from './utils/inventoryBatchUtils';
 import { useToast } from './utils/toast';
+import {
+  collectUniqueSuggestions,
+  getStoredAddresses,
+  recordAddressSuggestion,
+} from './utils/suggestionUtils';
 import {
   subscribeMedicines,
   upsertMedicine,
@@ -730,6 +735,9 @@ function App() {
         paymentHistory: seededHistory,
       });
       await upsertCustomer(normalizedCustomer);
+      if (normalizedCustomer.address) {
+        recordAddressSuggestion(normalizedCustomer.address);
+      }
     } catch (error) {
       console.error('Failed to add customer:', error);
       notify(error?.message || 'Failed to add customer. Please try again.', 'error');
@@ -740,6 +748,9 @@ function App() {
     try {
       const normalizedCustomer = normalizeCustomer(updatedCustomer);
       await upsertCustomer(normalizedCustomer);
+      if (normalizedCustomer.address) {
+        recordAddressSuggestion(normalizedCustomer.address);
+      }
     } catch (error) {
       console.error('Failed to update customer:', error);
       notify(error?.message || 'Failed to update customer. Please try again.', 'error');
@@ -997,6 +1008,9 @@ function App() {
         }),
         normalizedCompany
       );
+      if (normalizedCompany.address) {
+        recordAddressSuggestion(normalizedCompany.address);
+      }
 
       if (normalizedCompany.totalPurchaseAmount > 0 || initialPaid > 0) {
         const role = currentRoleRef.current || 'Staff';
@@ -1028,6 +1042,9 @@ function App() {
     try {
       const normalizedCompany = normalizeCompany(updatedCompany);
       await upsertCompany(normalizedCompany);
+      if (normalizedCompany.address) {
+        recordAddressSuggestion(normalizedCompany.address);
+      }
 
       const oldKey = String(previousName || '').trim().toLowerCase();
       const newName = String(normalizedCompany.name || '').trim();
@@ -1795,6 +1812,16 @@ function App() {
 
   const t = translations[language];
 
+  const addressSuggestions = useMemo(
+    () =>
+      collectUniqueSuggestions(
+        customers.map((c) => c?.address),
+        companies.map((c) => c?.address),
+        getStoredAddresses()
+      ),
+    [customers, companies]
+  );
+
   const renderActiveView = () => {
     switch (activeTab) {
       case 'dashboard':
@@ -1816,6 +1843,7 @@ function App() {
             onCompleteSale={handleCompletePosSale}
             onAddCustomer={handleAddCustomer}
             customers={customers}
+            addressSuggestions={addressSuggestions}
             currentRole={currentRole}
             onBack={goToDashboard}
             language={language}
@@ -1860,6 +1888,7 @@ function App() {
           <CustomerPanel
             customers={customers}
             shopBalance={shopBalance}
+            addressSuggestions={addressSuggestions}
             onAddCustomer={handleAddCustomer}
             onUpdateCustomer={handleUpdateCustomer}
             onDeleteCustomer={handleDeleteCustomer}
@@ -1874,6 +1903,7 @@ function App() {
           <CompanyPanel
             companies={companies}
             medicines={medicines}
+            addressSuggestions={addressSuggestions}
             onAddCompany={handleAddCompany}
             onUpdateCompany={handleUpdateCompany}
             onDeleteCompany={handleDeleteCompany}

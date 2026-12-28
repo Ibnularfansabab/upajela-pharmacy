@@ -15,8 +15,9 @@ import {
   normalizeMedicineRecord,
 } from '../utils/inventoryBatchUtils';
 import { VET_CATEGORIES, ANIMAL_TYPES, DEFAULT_PHARMA_COMPANIES } from '../utils/vetOptions';
-
-const ADD_NEW_COMPANY_VALUE = '__add_new_company__';
+import SearchableSelect from './SearchableSelect';
+import AutocompleteField from './AutocompleteField';
+import { collectUniqueSuggestions } from '../utils/suggestionUtils';
 
 export default function Inventory({
   medicines,
@@ -698,28 +699,24 @@ export default function Inventory({
 
           <div className="form-group no-margin">
             <label className="form-label">{t.inventory.companyFilterLabel || 'Company'}</label>
-            <select
-              className="form-control"
+            <SearchableSelect
               value={companyFilter}
-              onChange={(e) => setCompanyFilter(e.target.value)}
-            >
-              {companyFilterOptions.map(comp => (
-                <option key={comp} value={comp}>{comp}</option>
-              ))}
-            </select>
+              options={companyFilterOptions}
+              onChange={(val) => setCompanyFilter(val)}
+              placeholder={t.inventory.companyFilterLabel || 'Company'}
+              searchPlaceholder="Search company..."
+            />
           </div>
 
           <div className="form-group no-margin">
             <label className="form-label">{t.inventory.categoryLabel}</label>
-            <select
-              className="form-control"
+            <SearchableSelect
               value={categoryFilter}
-              onChange={(e) => setCategoryFilter(e.target.value)}
-            >
-              {categories.map(cat => (
-                <option key={cat} value={cat}>{cat}</option>
-              ))}
-            </select>
+              options={categories}
+              onChange={(val) => setCategoryFilter(val)}
+              placeholder={t.inventory.categoryLabel}
+              searchPlaceholder="Search category..."
+            />
           </div>
 
           <div className="form-group no-margin">
@@ -885,30 +882,29 @@ export default function Inventory({
                 <div className="form-group">
                   <label className="form-label" htmlFor="mCompany">{t.inventory.companyLabel || 'Company Name *'}</label>
                   {!isAddingNewCompany ? (
-                    <select
+                    <SearchableSelect
                       id="mCompany"
-                      className="form-control"
                       value={formCompany}
-                      required={modalMode !== 'restock'}
+                      options={availableCompanies}
                       disabled={modalMode === 'restock'}
-                      onChange={(e) => {
-                        setFormError('');
-                        if (e.target.value === ADD_NEW_COMPANY_VALUE) {
+                      placeholder={t.inventory.companyPlaceholder || 'Select Company'}
+                      searchPlaceholder="Search company..."
+                      topAction={{
+                        label: t.inventory.addNewCompanyOption || '+ Add New Company...',
+                        onClick: (typedQuery) => {
+                          setFormError('');
                           setIsAddingNewCompany(true);
-                          setNewCompanyName('');
-                        } else {
-                          setFormCompany(e.target.value);
-                        }
+                          const hasExact = availableCompanies.some(
+                            (comp) => comp.toLowerCase() === String(typedQuery || '').trim().toLowerCase()
+                          );
+                          setNewCompanyName(!hasExact ? String(typedQuery || '').trim() : '');
+                        },
                       }}
-                    >
-                      <option value="">{t.inventory.companyPlaceholder || 'Select Company'}</option>
-                      {availableCompanies.map(comp => (
-                        <option key={comp} value={comp}>{comp}</option>
-                      ))}
-                      <option value={ADD_NEW_COMPANY_VALUE}>
-                        {t.inventory.addNewCompanyOption || '+ Add New Company...'}
-                      </option>
-                    </select>
+                      onChange={(val) => {
+                        setFormError('');
+                        setFormCompany(val);
+                      }}
+                    />
                   ) : (
                     <div style={{ display: 'flex', gap: '6px' }}>
                       <input
@@ -948,31 +944,29 @@ export default function Inventory({
 
                 <div className="form-group">
                   <label className="form-label" htmlFor="mGeneric">{t.inventory.genericLabel}</label>
-                  <input
-                    type="text"
+                  <AutocompleteField
                     id="mGeneric"
                     placeholder={t.inventory.genericPlaceholder}
                     className="form-control"
                     value={formGeneric}
                     readOnly={modalMode === 'restock'}
+                    suggestions={collectUniqueSuggestions(medicines.map((m) => m?.genericName))}
+                    suggestionHeader="Previous generic names"
                     onChange={(e) => setFormGeneric(e.target.value)}
                   />
                 </div>
 
                 <div className="form-group">
                   <label className="form-label" htmlFor="mCategory">{t.inventory.categorySelect}</label>
-                  <select
+                  <SearchableSelect
                     id="mCategory"
-                    className="form-control"
                     value={formCategory}
-                    readOnly={modalMode === 'restock'}
-                    onChange={(e) => setFormCategory(e.target.value)}
+                    options={VET_CATEGORIES}
                     disabled={modalMode === 'restock'}
-                  >
-                    {VET_CATEGORIES.map(cat => (
-                      <option key={cat} value={cat}>{cat}</option>
-                    ))}
-                  </select>
+                    placeholder={t.inventory.categorySelect || 'Select Category'}
+                    searchPlaceholder="Search category..."
+                    onChange={(val) => setFormCategory(val)}
+                  />
                 </div>
 
                 <div className="form-group">

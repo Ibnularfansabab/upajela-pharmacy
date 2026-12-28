@@ -3,8 +3,10 @@ import './CustomerPanel.css';
 import { rebuildCustomerHistoryTimeline, getOldestOutstandingDueDate } from '../utils/customerHistory';
 import { BD_PHONE_REGEX, isValidOptionalBdPhone, sanitizeBdPhoneInput } from '../utils/phoneUtils';
 import ConfirmDialog from './ConfirmDialog';
+import AutocompleteField from './AutocompleteField';
+import { collectUniqueSuggestions } from '../utils/suggestionUtils';
 
-export default function CustomerPanel({ customers, shopBalance, onAddCustomer, onUpdateCustomer, onDeleteCustomer, onReceivePayment, onBack, t }) {
+export default function CustomerPanel({ customers, shopBalance, addressSuggestions = [], onAddCustomer, onUpdateCustomer, onDeleteCustomer, onReceivePayment, onBack, t }) {
   // Search & Filter state
   const [searchTerm, setSearchTerm] = useState('');
   const [activeTab, setActiveTab] = useState('All'); // 'All' | '15' | '30'
@@ -523,13 +525,16 @@ export default function CustomerPanel({ customers, shopBalance, onAddCustomer, o
 
               <div className="form-group">
                 <label className="form-label" htmlFor="cAddress">{t.customer.addressLabel} *</label>
-                <textarea
+                <AutocompleteField
+                  as="textarea"
                   id="cAddress"
                   required
                   placeholder={t.customer.addressPlaceholder}
                   className="form-control customer-textarea"
-                  rows="2"
+                  rows={2}
                   value={formAddress}
+                  suggestions={collectUniqueSuggestions(addressSuggestions, customers.map((c) => c?.address))}
+                  suggestionHeader="Previous addresses"
                   onChange={(e) => setFormAddress(e.target.value)}
                 />
               </div>

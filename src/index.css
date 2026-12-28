@@ -427,3 +427,159 @@ a:hover {
     flex: 1 1 auto;
   }
 }
+
+/* ===== Searchable Select & Autocomplete Suggestions ===== */
+.searchable-select,
+.autocomplete-field {
+  position: relative;
+  width: 100%;
+}
+
+.searchable-select-trigger {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  text-align: left;
+  cursor: pointer;
+  width: 100%;
+}
+
+.searchable-select-trigger:disabled {
+  background-color: var(--bg-card);
+  color: var(--text-muted);
+  cursor: not-allowed;
+}
+
+.searchable-select-trigger.is-open {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-light);
+}
+
+.searchable-select-value {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.searchable-select-placeholder {
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.searchable-select-chevron {
+  font-size: 10px;
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+
+.searchable-select-dropdown,
+.autocomplete-dropdown {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  right: 0;
+  z-index: 90;
+  background-color: var(--bg-secondary);
+  border: 1px solid rgba(13, 148, 136, 0.3);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-lg);
+  overflow: hidden;
+}
+
+.searchable-select-search-wrap {
+  padding: 8px;
+  border-bottom: 1px solid var(--border);
+  background-color: var(--bg-card);
+}
+
+.searchable-select-search {
+  padding: 7px 10px;
+  font-size: 13px;
+}
+
+.searchable-select-top-action {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  padding: 9px 12px;
+  border: none;
+  border-bottom: 1px solid var(--border);
+  background-color: var(--accent-light);
+  color: var(--accent-hover);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color var(--transition-fast);
+}
+
+.searchable-select-top-action:hover {
+  background-color: rgba(13, 148, 136, 0.16);
+}
+
+.searchable-select-options,
+.autocomplete-options {
+  max-height: 210px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+}
+
+.searchable-select-option,
+.autocomplete-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 12px;
+  border: none;
+  background: transparent;
+  color: var(--text-primary);
+  font-family: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color var(--transition-fast), color var(--transition-fast);
+}
+
+.searchable-select-option:hover,
+.searchable-select-option.is-highlighted,
+.autocomplete-option:hover,
+.autocomplete-option.is-active {
+  background-color: var(--accent-light);
+  color: var(--accent-hover);
+}
+
+.searchable-select-option.is-selected {
+  font-weight: 600;
+  color: var(--accent);
+}
+
+.searchable-select-check {
+  font-size: 12px;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
+.searchable-select-empty {
+  padding: 12px;
+  font-size: 12px;
+  color: var(--text-muted);
+  text-align: center;
+}
+
+.autocomplete-header {
+  padding: 6px 12px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-muted);
+  background-color: var(--bg-card);
+  border-bottom: 1px solid var(--border);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}

@@ -10,13 +10,15 @@ import {
   planMedicineSale,
 } from '../utils/inventoryBatchUtils';
 import { isValidOptionalBdPhone, sanitizeBdPhoneInput } from '../utils/phoneUtils';
+import AutocompleteField from './AutocompleteField';
+import { collectUniqueSuggestions } from '../utils/suggestionUtils';
 
 const toLocalDateTimeInput = (date = new Date()) => {
   const pad = (n) => String(n).padStart(2, '0');
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
 };
 
-export default function POS({ medicines, onCompleteSale, onAddCustomer, customers, currentRole, onBack, t }) {
+export default function POS({ medicines, onCompleteSale, onAddCustomer, customers, addressSuggestions = [], currentRole, onBack, t }) {
   const [searchQuery, setSearchQuery] = useState('');
   const [searchResults, setSearchResults] = useState([]);
   const [cart, setCart] = useState([]);
@@ -973,10 +975,12 @@ export default function POS({ medicines, onCompleteSale, onAddCustomer, customer
                     Optional mobile number must be 11 digits starting with 01 (e.g. 01712345678).
                   </span>
                 )}
-                <input
+                <AutocompleteField
                   className="form-control"
                   placeholder="Address *"
                   value={customerForm.address}
+                  suggestions={collectUniqueSuggestions(addressSuggestions, customers.map((c) => c?.address))}
+                  suggestionHeader="Previous addresses"
                   onChange={(e) => {
                     setCheckoutError('');
                     setCustomerForm({ ...customerForm, address: e.target.value });
