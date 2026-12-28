@@ -93,6 +93,10 @@ export default function CustomerPanel({ customers, shopBalance, onAddCustomer, o
       .sort((a, b) => new Date(getTransactionTimestamp(b)).getTime() - new Date(getTransactionTimestamp(a)).getTime());
   };
 
+  const totalCustomerDue = useMemo(() => {
+    return customers.reduce((sum, customer) => sum + Number(customer.dueAmount ?? customer.totalDue ?? 0), 0);
+  }, [customers]);
+
   // Filtering Logic
   const filteredCustomers = useMemo(() => {
     const query = searchTerm.trim().toLowerCase();
@@ -330,9 +334,18 @@ export default function CustomerPanel({ customers, shopBalance, onAddCustomer, o
             />
           </div>
 
-          <div className="form-group no-margin customer-balance-box">
-            <label className="form-label">{t.customer.shopBalance}</label>
-            <p className="customer-balance-value">৳{Number(shopBalance || 0).toFixed(2)}</p>
+          <div className="customer-summary-boxes">
+            <div className="form-group no-margin customer-balance-box">
+              <label className="form-label">{t.customer?.totalDue || 'Total Due'}</label>
+              <p className={`customer-balance-value ${totalCustomerDue > 0 ? 'customer-due-value' : ''}`}>
+                ৳{Number(totalCustomerDue || 0).toFixed(2)}
+              </p>
+            </div>
+
+            <div className="form-group no-margin customer-balance-box">
+              <label className="form-label">{t.customer.shopBalance}</label>
+              <p className="customer-balance-value">৳{Number(shopBalance || 0).toFixed(2)}</p>
+            </div>
           </div>
         </div>
       </div>

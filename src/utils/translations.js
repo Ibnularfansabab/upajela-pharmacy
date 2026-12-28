@@ -454,6 +454,7 @@ export const translations = {
     },
     customer: {
       shopBalance: 'Shop Balance',
+      totalDue: 'Total Due',
       registerTitle: 'Customer Register',
       registerDesc: 'Store customer details for future billing and follow-up.',
       nameLabel: 'Customer Name',
@@ -1042,6 +1043,7 @@ export const translations = {
     },
     customer: {
       shopBalance: 'শপ ব্যালান্স',
+      totalDue: 'মোট বকেয়া',
       registerTitle: 'গ্রাহক রেজিস্টার',
       registerDesc: 'ভবিষ্যতের বিলিং ও অনুসরণ-এর জন্য গ্রাহকের তথ্য সংরক্ষণ করুন।',
       nameLabel: 'গ্রাহকের নাম',

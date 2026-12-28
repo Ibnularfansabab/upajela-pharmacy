@@ -54,11 +54,18 @@
   min-width: 200px;
 }
 
+.customer-summary-boxes {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 16px;
+}
+
 .customer-balance-box {
   display: flex;
   flex-direction: column;
   justify-content: center;
-  min-width: 160px;
+  min-width: 140px;
 }
 
 .customer-balance-value {
@@ -66,6 +73,10 @@
   font-weight: 700;
   margin: 0;
   color: var(--accent);
+}
+
+.customer-due-value {
+  color: var(--danger);
 }
 
 /* Due-age row highlights */

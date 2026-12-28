@@ -53,7 +53,7 @@ export default function ReceiptModal({ transaction, onClose, t }) {
             <h2 className="receipt-shop-title">UPAZILA PHARMACY</h2>
             <p className="receipt-shop-info">Upazila Pharmacy</p>
             <p className="receipt-shop-address">Sherpur, Bogra</p>
-            <p className="receipt-shop-phone">Phone: +880 1711-223344</p>
+            <p className="receipt-shop-phone">Phone: +8801712338043</p>
           </div>
 
           <div className="receipt-divider" />
