@@ -1855,6 +1855,7 @@ function App() {
         return (
           <SellingHistory
             transactions={transactions}
+            returns={returns}
             onBack={goToDashboard}
             t={t}
           />

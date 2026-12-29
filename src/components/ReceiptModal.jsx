@@ -22,7 +22,6 @@ export default function ReceiptModal({ transaction, onClose, t }) {
     changeGiven: 'Change Given:',
     thankYou: 'Thank you for choosing Upazila Pharmacy!',
     wishes: '*** Get Well Soon ***',
-    credits: 'Powered by Antigravity OS',
     close: '❌ Close & New Sale',
     print: '🖨️ Print Receipt'
   };
@@ -139,7 +138,6 @@ export default function ReceiptModal({ transaction, onClose, t }) {
           <div className="receipt-footer">
             <p>{text.thankYou}</p>
             <p className="wishes">{text.wishes}</p>
-            <p className="credits">{text.credits}</p>
           </div>
         </div>
 
