@@ -6,6 +6,7 @@ export default function Sidebar({ activeTab, setActiveTab, currentRole, isOpen =
   const tabs = [
     { id: 'dashboard', name: t.sidebar.dashboard, icon: '📊', adminOnly: false },
     { id: 'pos', name: t.sidebar.pos, icon: '🛒', adminOnly: false },
+    { id: 'sales-history', name: t.sidebar.salesHistory || 'Selling History', icon: '🧾', adminOnly: false },
     { id: 'returns', name: t.sidebar.returns, icon: '↩️', adminOnly: false },
     { id: 'customers', name: t.sidebar.customers, icon: '👤', adminOnly: false },
     { id: 'inventory', name: t.sidebar.inventory, icon: '📦', adminOnly: false },

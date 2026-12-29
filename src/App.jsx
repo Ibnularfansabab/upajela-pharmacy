@@ -11,6 +11,7 @@ import CompanyPanel from './components/CompanyPanel';
 import Returns from './components/Returns';
 import UsersPanel from './components/UsersPanel';
 import Settings from './components/Settings';
+import SellingHistory from './components/SellingHistory';
 import Toast from './components/Toast';
 import { translations } from './utils/translations';
 import { formatDateOnly } from './utils/dateUtils';
@@ -1847,6 +1848,14 @@ function App() {
             currentRole={currentRole}
             onBack={goToDashboard}
             language={language}
+            t={t}
+          />
+        );
+      case 'sales-history':
+        return (
+          <SellingHistory
+            transactions={transactions}
+            onBack={goToDashboard}
             t={t}
           />
         );

@@ -13,6 +13,8 @@ const formatReturnReason = (reason, t) => {
 export default function Returns({ transactions, medicines, customers, returns, onProcessReturn, currentRole, onBack, t }) {
   const [customerSearch, setCustomerSearch] = useState('');
   const [invoiceSearch, setInvoiceSearch] = useState('');
+  const [showRandomSales, setShowRandomSales] = useState(false);
+  const [randomSearch, setRandomSearch] = useState('');
   const [customerResults, setCustomerResults] = useState([]);
   const [selectedCustomer, setSelectedCustomer] = useState(null);
   const [selectedTransaction, setSelectedTransaction] = useState(null);
@@ -20,6 +22,22 @@ export default function Returns({ transactions, medicines, customers, returns, o
   const [returnReason, setReturnReason] = useState('');
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
+
+  const randomTransactions = React.useMemo(() => {
+    const query = randomSearch.trim().toLowerCase();
+    return (transactions || [])
+      .filter((tx) => Boolean(tx && (tx.customer?.isWalkIn || !tx.customer?.id)))
+      .filter((tx) => {
+        if (!query) return true;
+        const itemNames = Array.isArray(tx.items) ? tx.items.map((i) => i?.name).filter(Boolean).join(' ') : '';
+        const haystack = [tx.id, tx.customer?.name, tx.customer?.phone, itemNames]
+          .filter(Boolean)
+          .join(' ')
+          .toLowerCase();
+        return haystack.includes(query);
+      })
+      .sort((a, b) => new Date(b.timestamp || b.createdAt || 0).getTime() - new Date(a.timestamp || a.createdAt || 0).getTime());
+  }, [transactions, randomSearch]);
 
   const liveCustomer = selectedCustomer
     ? (customers.find((c) => c.id === selectedCustomer.id) || selectedCustomer)
@@ -92,6 +110,7 @@ export default function Returns({ transactions, medicines, customers, returns, o
 
   const selectInvoice = (tx) => {
     setSelectedTransaction(tx);
+    setShowRandomSales(false);
     const initial = {};
     tx.items.forEach(item => {
       initial[item.id] = 0;
@@ -350,7 +369,10 @@ export default function Returns({ transactions, medicines, customers, returns, o
                   style={{ flex: '1 1 200px', minWidth: 0 }}
                   placeholder={t.returns?.customerPlaceholder || 'Enter customer name or mobile number...'}
                   value={customerSearch}
-                  onChange={(e) => handleCustomerSearchChange(e.target.value)}
+                  onChange={(e) => {
+                    setShowRandomSales(false);
+                    handleCustomerSearchChange(e.target.value);
+                  }}
                   onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); searchCustomer(); } }}
                 />
                 <button type="button" className="btn btn-primary" onClick={searchCustomer}>
@@ -380,6 +402,74 @@ export default function Returns({ transactions, medicines, customers, returns, o
                 </button>
               </div>
             </div>
+
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '10px', paddingTop: '4px' }}>
+              <button
+                type="button"
+                className={`btn ${showRandomSales ? 'btn-primary' : 'btn-secondary'}`}
+                onClick={() => {
+                  setShowRandomSales((prev) => !prev);
+                  setCustomerSearch('');
+                  setCustomerResults([]);
+                  setError('');
+                  setSuccess('');
+                }}
+              >
+                🚶 {t.returns?.randomOption || 'Random / Walk-in Sales'} ({(transactions || []).filter((tx) => tx && (tx.customer?.isWalkIn || !tx.customer?.id)).length})
+              </button>
+            </div>
+
+            {showRandomSales && (
+              <div style={{ border: '1px solid var(--border)', borderRadius: 'var(--radius-md)', padding: '14px', background: 'var(--bg-card)' }}>
+                <div className="form-group" style={{ marginBottom: '12px' }}>
+                  <input
+                    type="text"
+                    className="form-control"
+                    placeholder={t.returns?.randomSearchPlaceholder || 'Filter random / walk-in sales by invoice, name, phone, or medicine...'}
+                    value={randomSearch}
+                    onChange={(e) => setRandomSearch(e.target.value)}
+                  />
+                </div>
+                {randomTransactions.length === 0 ? (
+                  <div style={{ textAlign: 'center', padding: '18px', color: 'var(--text-muted)', fontSize: '13px' }}>
+                    {t.returns?.noRandomSales || 'No random / walk-in sales found.'}
+                  </div>
+                ) : (
+                  <div style={{ maxHeight: '320px', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                    {randomTransactions.map((tx) => (
+                      <div
+                        key={tx.id}
+                        onClick={() => selectInvoice(tx)}
+                        style={{
+                          padding: '12px 14px',
+                          border: '1px solid var(--border)',
+                          borderRadius: 'var(--radius-md)',
+                          cursor: 'pointer',
+                          background: 'var(--bg-secondary)',
+                          transition: 'all 0.2s ease',
+                        }}
+                      >
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                          <div>
+                            <strong style={{ color: 'var(--text-primary)' }}>{tx.id}</strong>
+                            <span style={{ fontSize: '12px', color: 'var(--text-muted)', marginLeft: '8px' }}>
+                              {new Date(tx.timestamp || tx.createdAt).toLocaleString()}
+                            </span>
+                          </div>
+                          <strong>৳{Number(tx.total || 0).toFixed(2)}</strong>
+                        </div>
+                        <div style={{ fontSize: '12px', color: 'var(--text-secondary)', marginTop: '4px' }}>
+                          {tx.customer?.name || 'Walk-in Customer'}
+                          {tx.customer?.phone ? ` • ${tx.customer.phone}` : ''}
+                          {' • '}
+                          {Array.isArray(tx.items) ? tx.items.map((i) => `${i.name} ×${i.quantity}`).join(', ') : ''}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         )}
 
@@ -513,6 +603,20 @@ export default function Returns({ transactions, medicines, customers, returns, o
                 <strong>{t.returns?.total || 'Total'}:</strong> ৳{Number(selectedTransaction.total || 0).toFixed(2)}
                 <br />
                 <strong>{t.returns?.paid || 'Paid'}:</strong> ৳{Number(selectedTransaction.cashReceived || 0).toFixed(2)}
+                <div style={{ marginTop: '8px' }}>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    onClick={() => {
+                      setSelectedTransaction(null);
+                      setReturnItems({});
+                      setReturnReason('');
+                      setError('');
+                    }}
+                  >
+                    {t.returns?.changeInvoice || 'Change Invoice'}
+                  </button>
+                </div>
               </div>
             </div>
 
